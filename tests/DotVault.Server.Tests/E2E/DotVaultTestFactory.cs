@@ -1,0 +1,140 @@
+using System.Net;
+using DotVault.Server.Data.Persistence;
+using DotVault.Server.Tests.TestSupport;
+using Microsoft.AspNetCore.Authentication.JwtBearer;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.Data.Sqlite;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+
+namespace DotVault.Server.Tests.E2E;
+
+public sealed class DotVaultTestFactory : WebApplicationFactory<Program>
+{
+    public const string RemoteIpHeader = "X-Test-Remote-Ip";
+
+    private readonly string _tempDir;
+    private readonly string? _prevAspNetEnv;
+    private readonly string? _prevConfigDir;
+    private bool _migrated;
+
+    public DotVaultTestFactory()
+    {
+        _tempDir = Path.Combine(Path.GetTempPath(), "dotvault-e2e-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(_tempDir);
+        WriteTestConfiguration(_tempDir);
+
+        _prevAspNetEnv = Environment.GetEnvironmentVariable("ASPNETCORE_ENVIRONMENT");
+        _prevConfigDir = Environment.GetEnvironmentVariable("DOTVAULT_SERVER_TESTING_CONFIGURATION");
+        Environment.SetEnvironmentVariable("ASPNETCORE_ENVIRONMENT", "Testing");
+        Environment.SetEnvironmentVariable("DOTVAULT_SERVER_TESTING_CONFIGURATION", _tempDir);
+    }
+
+    public MutableTimeProvider Clock { get; } = new(new DateTimeOffset(2026, 12, 8, 12, 0, 0, TimeSpan.Zero));
+    public TestOidcServer Oidc { get; } = new();
+    public string KeysDatabasePath => Path.Combine(_tempDir, ".keys", "keks.db");
+
+    public async Task EnsureDatabaseMigratedAsync()
+    {
+        if (_migrated)
+            return;
+
+        using var scope = Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<SqliteDotVaultDbContext>();
+        await db.Database.MigrateAsync();
+        _migrated = true;
+    }
+
+    protected override void ConfigureWebHost(IWebHostBuilder builder)
+    {
+        builder.UseEnvironment("Testing");
+        builder.ConfigureServices(services =>
+        {
+            services.Replace(ServiceDescriptor.Singleton<TimeProvider>(Clock));
+            services.AddTransient<IStartupFilter, TestRemoteIpStartupFilter>();
+            services.Configure<JwtBearerOptions>(JwtBearerDefaults.AuthenticationScheme, jwt =>
+            {
+                jwt.BackchannelHttpHandler = Oidc.CreateBackchannelHandler();
+                jwt.TokenValidationParameters.LifetimeValidator = (notBefore, expires, _, _) =>
+                {
+                    var now = Clock.GetUtcNow().UtcDateTime;
+                    return (notBefore is null || notBefore <= now) && (expires is null || expires > now);
+                };
+            });
+        });
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        base.Dispose(disposing);
+        if (!disposing)
+            return;
+
+        Oidc.Dispose();
+        Environment.SetEnvironmentVariable("ASPNETCORE_ENVIRONMENT", _prevAspNetEnv);
+        Environment.SetEnvironmentVariable("DOTVAULT_SERVER_TESTING_CONFIGURATION", _prevConfigDir);
+        SqliteConnection.ClearAllPools();
+        if (Directory.Exists(_tempDir))
+            Directory.Delete(_tempDir, recursive: true);
+    }
+
+    private static void WriteTestConfiguration(string dir)
+    {
+        var dbPath = Path.Combine(dir, "dotvault.db");
+        File.WriteAllText(Path.Combine(dir, ".env.Testing"), $"""
+            DOTVAULT_DB_CONNECTION_STRING=Data Source={dbPath}
+            OAUTH_METADATA_ADDRESS={TestOidcServer.MetadataAddress}
+            OAUTH_ISSUER={TestOidcServer.Issuer}
+            DOTVAULT_KEYS_BASE={dir}
+            """);
+
+        File.WriteAllText(Path.Combine(dir, "appsettings.json"), """
+            {
+              "ConnectionStrings": {
+                "DotVault.Server.Data.Persistence.DotVaultDbContext": "${DOTVAULT_DB_CONNECTION_STRING}"
+              },
+              "DotVault": {
+                "Server": {
+                  "Database": { "Provider": "Sqlite" },
+                  "Cache": { "SecretTtlMinutes": 15 },
+                  "Auth": {
+                    "OAuth": {
+                      "MetadataAddress": "${OAUTH_METADATA_ADDRESS}",
+                      "Issuer": "${OAUTH_ISSUER}",
+                      "Audience": "${OAUTH_AUDIENCE:-dotvault-api}",
+                      "RolesClaim": "roles",
+                      "AdminRole": "dotvault.admin",
+                      "ClientIdClaim": "azp",
+                      "RequireHttpsMetadata": false
+                    }
+                  },
+                  "KeyManagement": {
+                    "Type": "DotVault.KeyManagement.DPAPIEncodedKeyProvider,DotVault.Server",
+                    "KekLifetimeDays": 90,
+                    "Options": { "Path": "${DOTVAULT_KEYS_BASE}" }
+                  }
+                }
+              }
+            }
+            """);
+    }
+
+    private sealed class TestRemoteIpStartupFilter : IStartupFilter
+    {
+        public Action<IApplicationBuilder> Configure(Action<IApplicationBuilder> next) => app =>
+        {
+            app.Use(async (ctx, nextMiddleware) =>
+            {
+                var rawIp = ctx.Request.Headers[RemoteIpHeader].FirstOrDefault();
+                ctx.Connection.RemoteIpAddress = IPAddress.TryParse(rawIp, out var parsed)
+                    ? parsed
+                    : IPAddress.Loopback;
+                await nextMiddleware();
+            });
+            next(app);
+        };
+    }
+}

@@ -1,0 +1,72 @@
+# Domain Ontology & Glossary
+
+Canonical terms, entity relationships, cryptographic concepts, and state lifecycles in DotVault.
+
+## Core Domain Hierarchy
+
+```text
+VaultContext (e.g., "GreeNova.OpsBackend")
+├── ContextClient [0..*]  (OAuthClientId + AllowedIpRanges CSV/CIDR)
+└── Secret [0..*]         (Environment + Path + Key, CurrentVersion, DeletedAtUtc?)
+    └── SecretVersion [1..*]  (Version 1..N, KekId, WrappedDek, Ciphertext, RewrappedAtUtc?)
+```
+
+## Glossary
+
+| Term | Definition |
+|---|---|
+| **VaultContext (`Context`)** | Top-level isolation boundary representing an application or service (e.g., `GreeNova.OpsBackend`). Matched case-insensitively via `NormalizedName`. Owns registered `ContextClient`s and `Secret`s. |
+| **Environment** | Deployment stage within a `VaultContext` (e.g., `Development`, `Staging`, `Production`, or any validated custom name `[A-Za-z0-9._-]`). Matched case-insensitively via `NormalizedEnvironment`. |
+| **Path** | Hierarchical namespace prefix inside `(Context, Environment)`, inspired by configuration sections (e.g., `/`, `/ConnectionStrings`). Canonicalized with leading `/`, collapsed slashes, no trailing `/` (except root `/`), and no `..` segments. |
+| **Key** | Name of a secret within a `Path` (e.g., `API_URL`, `OpsBackendDatabase`), allowed chars `[A-Za-z0-9._:-]`. Uniquely identified within `(ContextId, NormalizedEnvironment, Path, Key)`. |
+| **Secret** | Logical secret identity tracking `CurrentVersion` and soft-delete state (`DeletedAtUtc`). Does **not** store plaintext or ciphertext directly; encrypted payloads live in `SecretVersion`. |
+| **SecretVersion** | Immutable point-in-time value of a `Secret`, numbered sequentially (`1, 2, 3...`). Holds its own `Ciphertext`, `WrappedDek`, and `KekId`. Its encrypted plaintext value never changes; only `WrappedDek`/`KekId`/`RewrappedAtUtc` may be updated during lazy KEK re-wrapping. |
+| **ContextClient** | An OAuth client (`OAuthClientId`, matched against JWT `azp` / `client_id`) authorized to read secrets for a specific `VaultContext` when calling from an IP matching `AllowedIpRanges` (exact IPv4/IPv6 or CIDR). |
+| **Admin Role** | Configured OAuth JWT role (`Auth:OAuth:AdminRole`, default `dotvault.admin`) extracted from `RolesClaim` (default `roles`). Grants full management and secret-read access across contexts. |
+| **DEK (Data Encryption Key)** | Fresh 256-bit random AES-GCM key generated per `SecretVersion` to encrypt that version's UTF-8 secret value. Stored only in wrapped form (`WrappedDek`) in the main database. |
+| **KEK (Key Encryption Key)** | 256-bit random AES-GCM key managed by `IKeyManagementProvider` to wrap/unwrap DEKs. Valid for wrapping for **90 days** (`KekLifetimeDays`, configurable); retained indefinitely after expiry for unwrapping. |
+| **Envelope Encryption** | Two-tier encryption: `KEK` wraps `DEK`; `DEK` encrypts secret plaintext. Enables key rotation without re-encrypting secret payloads. |
+| **AAD (Associated Authenticated Data)** | Unencrypted authenticated context bound into AES-256-GCM tags to prevent ciphertext transplantation (`v1|{contextId:N}|{normalizedEnv}|{path}|{key}|{version}` for secret payloads; `kek:{kekId}` for wrapped DEKs). |
+| **Lazy DEK Re-wrapping** | On-demand key rotation during secret retrieval: if `SecretVersion.KekId != activeKek.KekId`, unwrap the DEK with the old KEK, re-wrap it with the active KEK, and persist `(WrappedDek, KekId, RewrappedAtUtc)` to DB **before** returning the plaintext secret. |
+| **KMS Adapter (`IKeyManagementProvider`)** | External-boundary interface for KEK lifecycle and wrap/unwrap operations, dynamically loaded via `KeyManagement:Type`. Initial implementation: `DotVault.KeyManagement.DPAPIEncodedKeyProvider` (Windows `DataProtectionScope.LocalMachine` column encryption inside `.keys/keks.db`). |
+
+## Lifecycles & State Transitions
+
+### Secret Lifecycle
+
+```text
+[NonExistent]
+   │ PUT /secrets or POST /secrets/bulk
+   ▼
+[Active (CurrentVersion = 1..N, DeletedAtUtc = null)] ◄──┐
+   │ PUT /secrets -> increments CurrentVersion (N+1)     │
+   │ DELETE /secrets (soft-delete)                       │ POST /secrets/recover
+   ▼                                                     │
+[SoftDeleted (DeletedAtUtc != null)] ────────────────────┘
+   │  (GET returns 404; PUT/bulk returns 409 Conflict)
+   │ DELETE /secrets/purge (Admin only; active secrets return 409)
+   ▼
+[Purged (hard-deleted with all SecretVersions)]
+```
+
+### KEK Lifecycle
+
+```text
+[Provisioned on startup or on-demand rotation]
+   │ CreatedAtUtc = now, ExpiresAtUtc = now + KekLifetimeDays (default 90)
+   ▼
+[Active] ── used for WrapKeyAsync and UnwrapKeyAsync
+   │ utcNow >= ExpiresAtUtc
+   ▼
+[Expired] ── NEVER deleted; used ONLY for UnwrapKeyAsync; triggers creation of a new Active KEK
+```
+
+## Input Normalization Rules
+
+| Field | Validation & Normalization |
+|---|---|
+| `Context.Name` | 1–128 chars, `[A-Za-z0-9._-]`; stored as given, compared via `NormalizedName` (uppercase invariant). |
+| `Secret.Environment` | 1–64 chars, `[A-Za-z0-9._-]`; stored as given, compared via `NormalizedEnvironment` (uppercase invariant). |
+| `Secret.Path` | Trim, `\` -> `/`, ensure leading `/`, collapse `//`, strip trailing `/` unless `"/"`, reject `..` segments, max 512 chars. |
+| `Secret.Key` | 1–256 chars, `[A-Za-z0-9._:-]`. |
+| `ContextClient.AllowedIpRanges` | Non-empty CSV of exact IPv4/IPv6 (`IPAddress`) or CIDR (`IPNetwork`); reject invalid entries with `400 Bad Request`. |

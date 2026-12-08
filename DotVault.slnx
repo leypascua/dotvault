@@ -1,0 +1,10 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/DotVault.Cli/DotVault.Cli.csproj" />
+    <Project Path="src/DotVault.Client/DotVault.Client.csproj" />
+    <Project Path="src/DotVault.Server/DotVault.Server.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/DotVault.Server.Tests/DotVault.Server.Tests.csproj" />
+  </Folder>
+</Solution>
