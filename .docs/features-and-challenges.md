@@ -15,13 +15,22 @@ Tracks implementation status across milestones and captures recurring technical 
 | OAuth/OIDC JWT Auth, IP Allowlisting & Memory Cache | `Implemented` | Slice 5: `OAuthSetup` (JWKS + role normalization + `ForwardedHeaders`), `IpAllowlistMatcher`, `SecretReadAccessFilter`, `SecretMemoryCache` (O(1) invalidation & KEK-expiry checks), 15 new tests (69 total). |
 | Minimal API Endpoints (`/api/v1/...`, `/health`) & E2E Suite | `Implemented` | Slice 6: Contexts, Clients, Secret commands (upsert, atomic bulk push, soft-delete, recover, purge) & queries (versions, single & path reads with lazy DEK re-wrapping), `Program.cs` wiring, `WebApplicationFactory<Program>` + local RSA OIDC/JWKS E2E tests (74 total). |
 
+### Milestone 2 — `DotVault.Client` (Multi-Target Client SDK & Configuration Integrations)
+
+| Area | Status | Notes |
+|---|---|---|
+| Multi-Target Scaffolding (`net472;net8.0`), Validation, `DV_*` & `DV_{CTX}_{ENV}_LOCAL_SECRETS` | `Implemented` | Slice 1: `DotVaultException`, internal `ClientResult`, `ClientInputNormalizer`, `EnvironmentConfigResolver` (strict `<empty> \| Local \| Development` guard), `LocalSecretsFileReader`, `PlaceholderExpander`. |
+| OAuth Auto-Refresh, HTTP Transport & Zero-Dep Retry | `Implemented` | Slice 2: `TokenManager` (`SemaphoreSlim` coalescing, pre-expiry buffer capped at half-lifetime, single `401` refresh-and-retry, no-op in local mode), `DotVaultHttpTransport` (exponential backoff + jitter, `Retry-After`, `ProblemDetails` parsing). |
+| `Infisical.Sdk`-Inspired Client Facade & Opt-In Cache | `Implemented` | Slice 3: `DotVaultClientSettingsBuilder`, `DotVaultClient`, `AuthClient`/`OAuthAuthClient`, `SecretsClient` (`GetAsync`, `ListAsync`, `SetSecretsAsEnvironmentVariables`, `InvalidateCache`), opt-in `SecretCache`. |
+| Legacy `.NET Framework` `DotVaultConfigurationBuilder` (`net472`) | `Implemented` | Slice 4: `<appSettings>` `${KEY}` / `${KEY:-default}` expansion, `<connectionStrings>` name replacement & placeholder expansion, `SharedClientRegistry` pooling, deadlock-free sync-over-async tested natively on `net472`. |
+| Modern `.NET` `IConfigurationProvider`, DI & Live Server E2E (`net8.0+`) | `Implemented` | Slice 5: `AddDotVault(...)` (path-to-section mapping, optional `PeriodicTimer` polling reload retaining last-known-good on errors), `AddDotVaultClient(...)` singleton DI, live `DotVaultClient` -> `DotVault.Server` E2E tests. |
+
 ### Deferred (Future Milestones)
 
 | Feature | Status | Notes |
 |---|---|---|
-| `DotVault.Client` (`.NET Framework 4.7.x+` & `.NET 10+`) | `Deferred` | Includes `System.Configuration.ConfigurationBuilder` and `IConfigurationProvider`. Server path-listing endpoint (`GET .../secrets?path=...`) is designed up front to support it. |
 | `DotVault.Cli` (`dotvault context / clients / secrets push / config`) | `Deferred` | Server bulk-push and client-management endpoints align with planned CLI contracts. |
-| Per-context `DV_{CONTEXT}_{ENV}_MASTER_KEY` | `Deferred` | Potential client-side / extra encryption layer; excluded from Milestone 1 server-side envelope encryption. |
+| Per-context `DV_{CONTEXT}_{ENV}_MASTER_KEY` | `Deferred` | Potential client-side / extra encryption layer; excluded from Milestone 1/2. |
 | Non-Windows KMS Adapters | `Deferred` | Linux/container deployments will plug in another `IKeyManagementProvider` via `KeyManagement:Type`. |
 
 ---
@@ -52,6 +61,6 @@ Tracks implementation status across milestones and captures recurring technical 
 - **Challenge:** `System.Security.Cryptography.ProtectedData` throws `PlatformNotSupportedException` on Linux/macOS.
 - **Mitigation:** Guard `DPAPIEncodedKeyProvider` initialization with `OperatingSystem.IsWindows()` so non-Windows startup fails fast with a clear message instructing operators to configure an alternate `IKeyManagementProvider`.
 
-### 7. Future `.NET Framework 4.7.x` Compatibility (`DotVault.Client`)
-- **Challenge:** `.NET 10` libraries easily accumulate dependencies or BCL calls incompatible with `.NET Framework 4.7.x`.
-- **Mitigation:** Treat `DotVault.Client` as a strict dependency leaf with zero reference to `DotVault.Server` and HTTP/JSON contracts kept simple and portable.
+### 7. `.NET Framework 4.7.2` Compatibility & ASP.NET Classic Sync-over-Async (`DotVault.Client`)
+- **Challenge:** Multi-targeting `net472;net8.0` exposes missing BCL APIs on `net472` (`IsExternalInit`, `Random.Shared`, `ReadAsStringAsync(ct)`, `Dictionary(IEnumerable<...>)`), while `System.Configuration.ConfigurationBuilder.ProcessConfigurationSection` is synchronous and can deadlock ASP.NET Classic's `AspNetSynchronizationContext`.
+- **Mitigation:** Keep `DotVault.Client` a strict dependency leaf with minimal `#if NETFRAMEWORK` / `#if NET8_0_OR_GREATER` isolation, use `.ConfigureAwait(false)` throughout all async internals, execute legacy section loads inside `Task.Run(...).GetAwaiter().GetResult()`, and run native `net472` tests verifying a hostile single-threaded `SynchronizationContext`.

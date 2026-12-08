@@ -5,6 +5,7 @@
     <Project Path="src/DotVault.Server/DotVault.Server.csproj" />
   </Folder>
   <Folder Name="/tests/">
+    <Project Path="tests/DotVault.Client.Tests/DotVault.Client.Tests.csproj" />
     <Project Path="tests/DotVault.Server.Tests/DotVault.Server.Tests.csproj" />
   </Folder>
 </Solution>

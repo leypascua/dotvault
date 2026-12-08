@@ -19,9 +19,10 @@ Authoritative, git-tracked documentation lives in **`.docs/`** (note: `specs/**`
 | Project | Target | Status | Role |
 |---|---|---|---|
 | `src/DotVault.Server` | `net10.0` | Implemented (Milestone 1) | Minimal API host, config bootstrap, EF Core persistence, envelope crypto, DPAPI KMS adapter, OAuth/IP auth, memory cache, `/api/v1` endpoints. |
-| `src/DotVault.Client` | `net10.0` *(planned: `net472+` & `net10.0`)* | Scaffolded (Deferred) | Standalone client library & `.NET Framework` `ConfigurationBuilder` / `.NET` `IConfigurationProvider`; dependency leaf. |
+| `src/DotVault.Client` | `net472;net8.0` | Implemented (Milestone 2) | Dependency-leaf runtime read SDK (`Infisical.Sdk`-inspired builder, OAuth auto-refresh, `DV_*` & local secrets mode, opt-in cache, zero-dep retry), `.NET Framework` `DotVaultConfigurationBuilder`, and `.NET 8+` `AddDotVault` / `AddDotVaultClient`. |
 | `src/DotVault.Cli` | `net10.0` | Scaffolded (Deferred) | Operator CLI (`context`, `clients`, `secrets push`, `config`). |
 | `tests/DotVault.Server.Tests` | `net10.0` | Active (74 passing) | Unit + `WebApplicationFactory<Program>` integration/E2E suite for `DotVault.Server`. |
+| `tests/DotVault.Client.Tests` | `net472;net10.0` | Active (61 `net472` + 65 `net10.0` passing) | Unit, native `.NET Framework` `ConfigurationBuilder`, modern `IConfigurationProvider`/DI, and live `DotVault.Server` E2E tests. |
 
 **Invariants — do not break these:**
 
@@ -38,7 +39,7 @@ Authoritative, git-tracked documentation lives in **`.docs/`** (note: `specs/**`
 
 ## Build, run, test
 
-SDK **10.0.403** (`net10.0`, Windows x64). Repo-local `nuget.config` pins package restore to `nuget.org`. Baseline verified **2026-12-08**: Release build **0 warnings / 0 errors**, **74 passed / 0 failed / 0 skipped**. From repository root:
+SDK **10.0.403** (`net10.0`, `net8.0`, `net472`, Windows x64). Repo-local `nuget.config` pins package restore to `nuget.org`. Baseline verified **2026-12-08**: Release build **0 warnings / 0 errors**, **200 passed / 0 failed / 0 skipped** (`DotVault.Server.Tests` 74, `DotVault.Client.Tests` `net472` 61 + `net10.0` 65). From repository root:
 
 ```powershell
 dotnet build DotVault.slnx -c Release
