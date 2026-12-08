@@ -35,10 +35,10 @@ public sealed class OAuthOptions
 {
     public string MetadataAddress { get; set; } = string.Empty;
     public string Issuer { get; set; } = string.Empty;
-    public string Audience { get; set; } = "dotvault-api";
+    public string Audience { get; set; } = "dotvault-server";
     public string RolesClaim { get; set; } = "roles";
-    public string AdminRole { get; set; } = "dotvault.admin";
-    public string ClientIdClaim { get; set; } = "azp";
+    public string AdminRole { get; set; } = "dotvault.Admin";
+    public string? ClientIdClaim { get; set; }
     public bool RequireHttpsMetadata { get; set; } = true;
 }
 
@@ -93,7 +93,6 @@ public sealed class DotVaultServerOptionsValidator(IConfiguration configuration)
         RequireNonEmpty(oauth.Audience, "DotVault:Server:Auth:OAuth:Audience", failures);
         RequireNonEmpty(oauth.RolesClaim, "DotVault:Server:Auth:OAuth:RolesClaim", failures);
         RequireNonEmpty(oauth.AdminRole, "DotVault:Server:Auth:OAuth:AdminRole", failures);
-        RequireNonEmpty(oauth.ClientIdClaim, "DotVault:Server:Auth:OAuth:ClientIdClaim", failures);
     }
 
     private static void ValidateKeyManagement(KeyManagementOptions kms, List<string> failures)

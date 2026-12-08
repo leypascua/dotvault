@@ -11,6 +11,7 @@ public class DotVaultDbContext : DbContext
 
     public DbSet<VaultContext> Contexts => Set<VaultContext>();
     public DbSet<ContextClient> ContextClients => Set<ContextClient>();
+    public DbSet<AdminClient> AdminClients => Set<AdminClient>();
     public DbSet<Secret> Secrets => Set<Secret>();
     public DbSet<SecretVersion> SecretVersions => Set<SecretVersion>();
 
@@ -18,6 +19,7 @@ public class DotVaultDbContext : DbContext
     {
         ConfigureContext(modelBuilder);
         ConfigureContextClient(modelBuilder);
+        ConfigureAdminClient(modelBuilder);
         ConfigureSecret(modelBuilder);
         ConfigureSecretVersion(modelBuilder);
     }
@@ -48,6 +50,19 @@ public class DotVaultDbContext : DbContext
                 .WithMany(x => x.Clients)
                 .HasForeignKey(x => x.ContextId)
                 .OnDelete(DeleteBehavior.Cascade);
+        });
+    }
+
+    private static void ConfigureAdminClient(ModelBuilder modelBuilder)
+    {
+        modelBuilder.Entity<AdminClient>(entity =>
+        {
+            entity.ToTable("AdminClients");
+            entity.HasKey(x => x.Id);
+            entity.Property(x => x.OAuthClientId).HasMaxLength(256).IsRequired();
+            entity.Property(x => x.AllowedIpRanges).HasMaxLength(2000).IsRequired();
+            entity.Property(x => x.Description).HasMaxLength(512);
+            entity.HasIndex(x => x.OAuthClientId).IsUnique();
         });
     }
 

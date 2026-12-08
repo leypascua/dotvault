@@ -46,6 +46,25 @@ public static class DotVaultDbContextQueries
             .OrderBy(x => x.OAuthClientId)
             .ToListAsync(ct);
 
+    public static Task<AdminClient?> FindAdminClientByClientIdAsync(
+        this DotVaultDbContext db,
+        string oauthClientId,
+        CancellationToken ct = default) =>
+        db.AdminClients.AsNoTracking()
+            .FirstOrDefaultAsync(x => x.OAuthClientId == oauthClientId, ct);
+
+    public static Task<List<AdminClient>> ListAdminClientsAsync(
+        this DotVaultDbContext db,
+        CancellationToken ct = default) =>
+        db.AdminClients.AsNoTracking()
+            .OrderBy(x => x.OAuthClientId)
+            .ToListAsync(ct);
+
+    public static Task<int> CountAdminClientsAsync(
+        this DotVaultDbContext db,
+        CancellationToken ct = default) =>
+        db.AdminClients.CountAsync(ct);
+
     public static async Task<SecretVersionLookup?> FindActiveSecretWithVersionAsync(
         this DotVaultDbContext db,
         Guid contextId,

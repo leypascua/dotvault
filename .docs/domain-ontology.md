@@ -5,6 +5,8 @@ Canonical terms, entity relationships, cryptographic concepts, and state lifecyc
 ## Core Domain Hierarchy
 
 ```text
+AdminClient [0..*]        (Global admin OAuthClientId + AllowedIpRanges CSV/CIDR + Description?)
+
 VaultContext (e.g., "GreeNova.OpsBackend")
 ├── ContextClient [0..*]  (OAuthClientId + AllowedIpRanges CSV/CIDR)
 └── Secret [0..*]         (Environment + Path + Key, CurrentVersion, DeletedAtUtc?)
@@ -22,7 +24,8 @@ VaultContext (e.g., "GreeNova.OpsBackend")
 | **Secret** | Logical secret identity tracking `CurrentVersion` and soft-delete state (`DeletedAtUtc`). Does **not** store plaintext or ciphertext directly; encrypted payloads live in `SecretVersion`. |
 | **SecretVersion** | Immutable point-in-time value of a `Secret`, numbered sequentially (`1, 2, 3...`). Holds its own `Ciphertext`, `WrappedDek`, and `KekId`. Its encrypted plaintext value never changes; only `WrappedDek`/`KekId`/`RewrappedAtUtc` may be updated during lazy KEK re-wrapping. |
 | **ContextClient** | An OAuth client (`OAuthClientId`, matched against JWT `azp` / `client_id`) authorized to read secrets for a specific `VaultContext` when calling from an IP matching `AllowedIpRanges` (exact IPv4/IPv6 or CIDR). |
-| **Admin Role** | Configured OAuth JWT role (`Auth:OAuth:AdminRole`, default `dotvault.admin`) extracted from `RolesClaim` (default `roles`). Grants full management and secret-read access across contexts. |
+| **AdminClient** | A globally registered OAuth client (`OAuthClientId`, unique, with required `AllowedIpRanges` CSV/CIDR) authorized for all administrative endpoints and cross-context secret reads whenever its caller IP matches `AllowedIpRanges`. Managed via `/api/v1/admin-clients` (with self-lockout guard on deleting the last client) and initially seeded during first-run onboarding. |
+| **Admin Role** | Configured OAuth JWT role (`Auth:OAuth:AdminRole`, default `dotvault.Admin`) extracted from `RolesClaim` (default `roles`). Grants full management and secret-read access across contexts (OR'd with registered `AdminClient + IP` via `AdminAccessEvaluator`). |
 | **DEK (Data Encryption Key)** | Fresh 256-bit random AES-GCM key generated per `SecretVersion` to encrypt that version's UTF-8 secret value. Stored only in wrapped form (`WrappedDek`) in the main database. |
 | **KEK (Key Encryption Key)** | 256-bit random AES-GCM key managed by `IKeyManagementProvider` to wrap/unwrap DEKs. Valid for wrapping for **90 days** (`KekLifetimeDays`, configurable); retained indefinitely after expiry for unwrapping. |
 | **Envelope Encryption** | Two-tier encryption: `KEK` wraps `DEK`; `DEK` encrypts secret plaintext. Enables key rotation without re-encrypting secret payloads. |

@@ -25,7 +25,7 @@ public static class ConfigurationBootstrap
         var env = processEnvironment ?? DotEnvLoader.ReadProcessEnvironment();
         var envVarName = $"DOTVAULT_SERVER_{environmentName.ToUpperInvariant()}_CONFIGURATION";
         if (!TryGetNonEmpty(env, envVarName, out var configuredDir))
-            return fallbackDirectory ?? AppContext.BaseDirectory;
+            return Path.GetFullPath(fallbackDirectory ?? AppContext.BaseDirectory);
 
         if (!Directory.Exists(configuredDir))
             throw new DirectoryNotFoundException($"Configured directory from '{envVarName}' does not exist: {configuredDir}");
@@ -43,7 +43,7 @@ public static class ConfigurationBootstrap
         var configDir = ResolveConfigurationDirectory(envName, procEnv, fallbackDirectory);
         var mergedEnv = DotEnvLoader.LoadMergedEnvironment(configDir, envName, procEnv);
 
-        ApplyLayeredSources(configurationBuilder, configDir, envName, procEnv);
+        ApplyLayeredSources(configurationBuilder, configDir, fallbackDirectory, envName, procEnv);
         ApplyExpandedPlaceholders(configurationBuilder, mergedEnv);
         return new DotVaultBootstrapContext(envName, configDir);
     }
@@ -64,20 +64,30 @@ public static class ConfigurationBootstrap
     private static void ApplyLayeredSources(
         IConfigurationBuilder builder,
         string configDir,
+        string? fallbackDirectory,
         string envName,
         IReadOnlyDictionary<string, string> processEnv)
     {
         var hostSources = builder.Sources.OfType<ChainedConfigurationSource>().ToList();
         var cliSources = builder.Sources.OfType<CommandLineConfigurationSource>().ToList();
         var dotEnvOnly = DotEnvLoader.LoadDotEnvOnly(configDir, envName);
+        var appSettingsDir = ResolveAppSettingsDirectory(configDir, fallbackDirectory);
 
         builder.Sources.Clear();
         hostSources.ForEach(builder.Sources.Add);
-        builder.AddJsonFile(Path.Combine(configDir, "appsettings.json"), optional: true, reloadOnChange: false);
+        builder.AddJsonFile(Path.Combine(appSettingsDir, "appsettings.json"), optional: true, reloadOnChange: false);
         builder.AddJsonFile(Path.Combine(configDir, $"appsettings.{envName}.json"), optional: true, reloadOnChange: false);
         builder.AddInMemoryCollection(ToConfigurationPairs(dotEnvOnly));
         builder.AddInMemoryCollection(ToConfigurationPairs(processEnv));
         cliSources.ForEach(builder.Sources.Add);
+    }
+
+    internal static string ResolveAppSettingsDirectory(string configDir, string? fallbackDirectory)
+    {
+        if (File.Exists(Path.Combine(configDir, "appsettings.json")) || string.IsNullOrWhiteSpace(fallbackDirectory))
+            return configDir;
+
+        return Path.GetFullPath(fallbackDirectory);
     }
 
     private static void ApplyExpandedPlaceholders(

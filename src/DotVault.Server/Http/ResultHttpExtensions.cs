@@ -32,6 +32,7 @@ public static class ResultHttpExtensions
         ErrorKind.Forbidden => (StatusCodes.Status403Forbidden, "Forbidden"),
         ErrorKind.NotFound => (StatusCodes.Status404NotFound, "Not Found"),
         ErrorKind.Conflict => (StatusCodes.Status409Conflict, "Conflict"),
+        ErrorKind.TooManyRequests => (StatusCodes.Status429TooManyRequests, "Too Many Requests"),
         ErrorKind.Crypto => (StatusCodes.Status500InternalServerError, "Cryptographic Error"),
         _ => (StatusCodes.Status500InternalServerError, "Internal Server Error")
     };

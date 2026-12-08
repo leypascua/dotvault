@@ -11,7 +11,7 @@ public sealed class SqliteDotVaultDbContextFactory : IDesignTimeDbContextFactory
     public SqliteDotVaultDbContext CreateDbContext(string[] args)
     {
         var connectionString = Environment.GetEnvironmentVariable("DOTVAULT_DB_CONNECTION_STRING")
-            ?? "Data Source=dotvault-design.db";
+            ?? $"Data Source={Path.Combine(Directory.GetCurrentDirectory(), "dotvault.db")}";
 
         var options = new DbContextOptionsBuilder<SqliteDotVaultDbContext>()
             .UseSqlite(connectionString)

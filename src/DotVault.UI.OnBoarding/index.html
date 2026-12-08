@@ -1,0 +1,39 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>DotVault — First-Run Onboarding</title>
+    <link
+      rel="stylesheet"
+      href="https://cdn.jsdelivr.net/npm/bulma@1.0.4/css/bulma.min.css"
+      integrity="sha384-DCY3M8xLkMu6c9IKcKbe+jHKMjelnwC0p+SBaxfHxoBYZWdJF2X400UdBCgATtAB"
+      crossorigin="anonymous"
+    />
+  </head>
+  <body>
+    <section class="section">
+      <div class="container dv-container">
+        <header class="dv-header mb-5">
+          <div class="level is-mobile">
+            <div class="level-left">
+              <div>
+                <h1 class="title is-3 mb-1">DotVault Setup</h1>
+                <p class="subtitle is-6 has-text-grey">First-run server initialization</p>
+              </div>
+            </div>
+            <div class="level-right">
+              <span id="env-badge" class="tag is-info is-medium is-light">Loading...</span>
+            </div>
+          </div>
+          <p id="config-dir-line" class="is-size-7 has-text-grey dv-mono"></p>
+        </header>
+
+        <nav id="step-nav" class="dv-steps mb-5" aria-label="Onboarding steps"></nav>
+        <div id="global-alert" class="mb-4"></div>
+        <main id="step-root" class="box dv-card"></main>
+      </div>
+    </section>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

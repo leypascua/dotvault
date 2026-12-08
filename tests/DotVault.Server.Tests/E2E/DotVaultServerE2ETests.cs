@@ -8,6 +8,7 @@ using Xunit;
 
 namespace DotVault.Server.Tests.E2E;
 
+[Collection("ServerE2E")]
 public sealed class DotVaultServerE2ETests : IClassFixture<DotVaultTestFactory>
 {
     private readonly DotVaultTestFactory _factory;

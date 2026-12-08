@@ -4,7 +4,34 @@
     <TargetFramework>net10.0</TargetFramework>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
+    <OnboardingUiDir>$(MSBuildProjectDirectory)\..\DotVault.UI.OnBoarding</OnboardingUiDir>
   </PropertyGroup>
+
+  <ItemGroup>
+    <Content Remove="wwwroot\onboarding\**" />
+  </ItemGroup>
+
+  <Target Name="BuildOnboardingUi"
+          BeforeTargets="ResolveStaticWebAssetsInputs;AssignTargetPaths"
+          Condition="'$(Configuration)' == 'Release' And '$(SkipOnboardingUiBuild)' != 'true'">
+    <Exec Command="npm ci"
+          WorkingDirectory="$(OnboardingUiDir)"
+          EnvironmentVariables="npm_config_allow_scripts="
+          Condition="!Exists('$(OnboardingUiDir)\node_modules')" />
+    <Exec Command="npm run build"
+          WorkingDirectory="$(OnboardingUiDir)"
+          EnvironmentVariables="npm_config_allow_scripts=" />
+  </Target>
+
+  <Target Name="IncludeOnboardingUiAssets"
+          AfterTargets="BuildOnboardingUi"
+          BeforeTargets="ResolveStaticWebAssetsInputs;AssignTargetPaths">
+    <ItemGroup>
+      <Content Include="wwwroot\onboarding\**"
+               CopyToOutputDirectory="PreserveNewest"
+               CopyToPublishDirectory="PreserveNewest" />
+    </ItemGroup>
+  </Target>
 
   <ItemGroup>
     <PackageReference Include="Microsoft.AspNetCore.Authentication.JwtBearer" Version="10.0.14" />

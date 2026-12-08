@@ -1,0 +1,174 @@
+using System.Globalization;
+using DotVault.Server.Auth;
+using DotVault.Server.Configuration;
+using DotVault.Server.Http;
+using Microsoft.Extensions.FileProviders;
+
+namespace DotVault.Server.Features.Onboarding;
+
+public sealed class OnboardingTokenFilter(OnboardingTokenStore tokenStore) : IEndpointFilter
+{
+    public async ValueTask<object?> InvokeAsync(EndpointFilterInvocationContext context, EndpointFilterDelegate next)
+    {
+        var httpContext = context.HttpContext;
+        var provided = httpContext.Request.Headers[OnboardingTokenStore.TokenHeaderName].FirstOrDefault();
+        var outcome = tokenStore.Verify(provided, httpContext.Connection.RemoteIpAddress);
+
+        if (outcome.IsSuccess)
+            return await next(context);
+
+        if (outcome.RetryAfterSeconds is > 0)
+            httpContext.Response.Headers.RetryAfter = outcome.RetryAfterSeconds.Value.ToString(CultureInfo.InvariantCulture);
+
+        return outcome.Error!.ToProblemResult();
+    }
+}
+
+public static class OnboardingHostSetup
+{
+    private const string OnboardingCsp =
+        "default-src 'self'; style-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net; img-src 'self' data:; script-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'";
+
+    public static IServiceCollection AddDotVaultOnboarding(
+        this IServiceCollection services,
+        DotVaultBootstrapContext bootstrapContext)
+    {
+        services.AddSingleton(bootstrapContext);
+        services.AddSingleton(TimeProvider.System);
+        services.AddSingleton(sp => new OnboardingTokenStore(
+            bootstrapContext.ConfigurationDirectory,
+            sp.GetRequiredService<TimeProvider>()));
+        services.AddSingleton(new OnboardingShutdownTrigger());
+        services.AddHttpClient(OnboardingOidcValidator.HttpClientName)
+            .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false });
+        services.AddScoped<OnboardingOidcValidator>();
+        services.AddScoped<OnboardingCompletionService>();
+        services.AddProblemDetails();
+        return services;
+    }
+
+    public static WebApplication MapDotVaultOnboarding(this WebApplication app)
+    {
+        LogOnboardingStartupBanner(app);
+        ConfigureOnboardingStaticFiles(app);
+        MapOnboardingRoutes(app);
+        return app;
+    }
+
+    private static void LogOnboardingStartupBanner(WebApplication app)
+    {
+        var tokenStore = app.Services.GetRequiredService<OnboardingTokenStore>();
+        var logger = app.Services.GetRequiredService<ILoggerFactory>().CreateLogger("DotVault.Onboarding");
+
+        if (tokenStore.TokenFilePath is not null)
+        {
+            logger.LogWarning(
+                "DotVault.Server started in ONBOARDING mode. Open /onboarding/ and provide the one-time setup token stored at: {TokenFilePath}",
+                tokenStore.TokenFilePath);
+            return;
+        }
+
+        logger.LogWarning(
+            "DotVault.Server started in ONBOARDING mode using setup token from environment variable {EnvVarName}.",
+            OnboardingTokenStore.TokenEnvVarName);
+    }
+
+    private static void ConfigureOnboardingStaticFiles(WebApplication app)
+    {
+        var webRoot = app.Environment.WebRootPath ?? Path.Combine(app.Environment.ContentRootPath, "wwwroot");
+        var onboardingDir = Path.Combine(webRoot, "onboarding");
+        if (!File.Exists(Path.Combine(onboardingDir, "index.html")))
+        {
+            MapMissingUiFallback(app);
+            return;
+        }
+
+        var provider = new PhysicalFileProvider(onboardingDir);
+        app.UseDefaultFiles(new DefaultFilesOptions { FileProvider = provider, RequestPath = "/onboarding" });
+        app.UseStaticFiles(new StaticFileOptions
+        {
+            FileProvider = provider,
+            RequestPath = "/onboarding",
+            OnPrepareResponse = ctx => ApplySecurityHeaders(ctx.Context.Response.Headers)
+        });
+    }
+
+    private static void MapMissingUiFallback(WebApplication app)
+    {
+        static IResult MissingUiResult() => Results.Text(
+            "DotVault onboarding UI assets are not built yet. Run 'npm run build' in src/DotVault.UI.OnBoarding or build DotVault.Server in Release mode.",
+            "text/plain",
+            statusCode: StatusCodes.Status503ServiceUnavailable);
+
+        app.MapGet("/onboarding", MissingUiResult);
+        app.MapGet("/onboarding/", MissingUiResult);
+    }
+
+    private static void MapOnboardingRoutes(WebApplication app)
+    {
+        app.MapGet("/", () => Results.Redirect("/onboarding/"));
+        app.MapGet("/health", () => Results.Ok(new { status = "Onboarding" }));
+        app.MapGet("/api/onboarding/status", BuildStatusResult);
+
+        var guarded = app.MapGroup("/api/onboarding").AddEndpointFilter<OnboardingTokenFilter>();
+        guarded.MapPost("/verify-token", () => Results.Ok(new { valid = true }));
+        guarded.MapPost("/test-database", async (TestDatabaseRequest req, CancellationToken ct) =>
+            (await OnboardingDatabaseValidator.TestAsync(req, ct)).ToHttpResult());
+        guarded.MapPost("/test-oauth", async (TestOAuthRequest req, OnboardingOidcValidator validator, CancellationToken ct) =>
+            (await validator.TestAsync(req, ct)).ToHttpResult());
+        guarded.MapPost("/complete", HandleCompleteAsync);
+    }
+
+    private static IResult BuildStatusResult(
+        HttpContext httpContext,
+        DotVaultBootstrapContext bootstrapContext,
+        OnboardingTokenStore tokenStore)
+    {
+        var callerIp = httpContext.Connection.RemoteIpAddress is { } ip
+            ? IpAllowlistMatcher.NormalizeIp(ip).ToString()
+            : "127.0.0.1";
+
+        var defaultSqliteConn = $"Data Source={Path.Combine(Directory.GetCurrentDirectory(), "dotvault.db")}";
+        var defaults = new OnboardingDefaultsDto(
+            "Sqlite", defaultSqliteConn, "dotvault-server", "roles", "dotvault.Admin", "", true, 15, 90);
+        var response = new OnboardingStatusResponse(
+            bootstrapContext.EnvironmentName,
+            bootstrapContext.ConfigurationDirectory,
+            tokenStore.TokenSource,
+            tokenStore.TokenFilePath,
+            callerIp,
+            defaults);
+
+        return Results.Ok(response);
+    }
+
+    private static async Task<IResult> HandleCompleteAsync(
+        CompleteOnboardingRequest req,
+        HttpContext httpContext,
+        OnboardingCompletionService service,
+        OnboardingShutdownTrigger shutdownTrigger,
+        IHostApplicationLifetime lifetime,
+        CancellationToken ct)
+    {
+        var result = await service.CompleteAsync(req, ct);
+        if (result.IsFailure)
+            return result.Error.ToProblemResult();
+
+        httpContext.Response.OnCompleted(() =>
+        {
+            shutdownTrigger.ScheduleShutdown(lifetime);
+            return Task.CompletedTask;
+        });
+
+        return Results.Ok(result.Value);
+    }
+
+    private static void ApplySecurityHeaders(IHeaderDictionary headers)
+    {
+        headers["Content-Security-Policy"] = OnboardingCsp;
+        headers["X-Content-Type-Options"] = "nosniff";
+        headers["X-Frame-Options"] = "DENY";
+        headers["Referrer-Policy"] = "no-referrer";
+        headers["Cache-Control"] = "no-store";
+    }
+}

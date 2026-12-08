@@ -9,6 +9,7 @@ namespace DotVault.Server.Auth;
 
 public sealed class SecretReadAccessFilter(
     DotVaultDbContext db,
+    AdminAccessEvaluator adminEvaluator,
     IOptions<DotVaultServerOptions> serverOptions) : IEndpointFilter
 {
     public async ValueTask<object?> InvokeAsync(EndpointFilterInvocationContext context, EndpointFilterDelegate next)
@@ -17,21 +18,30 @@ public sealed class SecretReadAccessFilter(
         if (httpContext.User.Identity?.IsAuthenticated != true)
             return Error.Unauthorized("Unauthenticated", "A valid OAuth bearer token is required.").ToProblemResult();
 
-        var oauth = serverOptions.Value.Auth.OAuth;
-        if (httpContext.User.IsInRole(oauth.AdminRole))
+        var adminAccess = await adminEvaluator.EvaluateAsync(
+            httpContext.User, httpContext.Connection.RemoteIpAddress, httpContext.RequestAborted);
+        if (adminAccess != AdminAccessKind.None)
             return await next(context);
 
+        var oauth = serverOptions.Value.Auth.OAuth;
         var isAllowed = await IsClientAuthorizedForContextAsync(httpContext, oauth, httpContext.RequestAborted);
         return isAllowed
             ? await next(context)
             : Error.Forbidden("SecretReadDenied", "Client is not authorized to read secrets for this context.").ToProblemResult();
     }
 
-    public static string? ResolveClientId(ClaimsPrincipal principal, string primaryClaim)
+    public static string? ResolveClientId(ClaimsPrincipal principal, string? primaryClaim)
     {
-        var primary = principal.FindFirst(primaryClaim)?.Value;
-        if (!string.IsNullOrWhiteSpace(primary))
-            return primary.Trim();
+        if (!string.IsNullOrWhiteSpace(primaryClaim))
+        {
+            var primary = principal.FindFirst(primaryClaim)?.Value;
+            if (!string.IsNullOrWhiteSpace(primary))
+                return primary.Trim();
+        }
+
+        var azp = principal.FindFirst("azp")?.Value;
+        if (!string.IsNullOrWhiteSpace(azp))
+            return azp.Trim();
 
         var fallback = principal.FindFirst("client_id")?.Value;
         return string.IsNullOrWhiteSpace(fallback) ? null : fallback.Trim();

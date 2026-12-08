@@ -25,6 +25,15 @@ Tracks implementation status across milestones and captures recurring technical 
 | Legacy `.NET Framework` `DotVaultConfigurationBuilder` (`net472`) | `Implemented` | Slice 4: `<appSettings>` `${KEY}` / `${KEY:-default}` expansion, `<connectionStrings>` name replacement & placeholder expansion, `SharedClientRegistry` pooling, deadlock-free sync-over-async tested natively on `net472`. |
 | Modern `.NET` `IConfigurationProvider`, DI & Live Server E2E (`net8.0+`) | `Implemented` | Slice 5: `AddDotVault(...)` (path-to-section mapping, optional `PeriodicTimer` polling reload retaining last-known-good on errors), `AddDotVaultClient(...)` singleton DI, live `DotVaultClient` -> `DotVault.Server` E2E tests. |
 
+### Milestone 3 — `DotVault.Server` First-Run Onboarding & `AdminClients`
+
+| Area | Status | Notes |
+|---|---|---|
+| `AdminClient` Entity, Dual Migrations & Dual Admin Auth | `Implemented` | Slice 1: `AdminClients` table + `AddAdminClients` migrations (SQLite & SQL Server), unified `AdminAccessEvaluator` (`AdminRole` OR `AdminClient + IP`) in `DotVaultAdmin` policy & `SecretReadAccessFilter`, `/api/v1/admin-clients` CRUD with last-client self-lockout guard. |
+| Narrow ACL Writer, `.env` Serializer, Mode Detector & Setup Token Gate | `Implemented` | Slice 2: Race-free `RestrictedFileWriter` (Windows NTFS ACLs for AppDomain identity + `BUILTIN\Administrators` + `NT AUTHORITY\SYSTEM`, `0600` on Unix), `DotEnvWriter`, `StartupModeResolver`, `OnboardingTokenStore` (256-bit token file or `DOTVAULT_ONBOARDING_TOKEN`, constant-time SHA-256 compare, 5-attempt per-IP lockout). |
+| Isolated Onboarding Host Pipeline & `/api/onboarding/*` Endpoints | `Implemented` | Slice 3: Clean `Program.cs` branch isolating Onboarding Mode from Normal Mode (`404` after setup), live DB & migration checks (with implicit creation/migration of **non-existent** SQLite files on Step 5 while still requiring pre-migrated existing DBs and SQL Server), OIDC discovery probe, atomic `.env.{Env}` + `DOTVAULT_INITIALIZED=true` write, token deletion, and background `IHostApplicationLifetime.StopApplication()` restart trigger. |
+| Vanilla TS + Bulma CDN + Vite Onboarding SPA (`src/DotVault.UI.OnBoarding`) | `Implemented` | Slice 4: 5-step zero-framework wizard compiled into `src/DotVault.Server/wwwroot/onboarding` automatically during Release MSBuild (`BuildOnboardingUi`), CSP/security headers, and `/health` restart polling. |
+
 ### Deferred (Future Milestones)
 
 | Feature | Status | Notes |

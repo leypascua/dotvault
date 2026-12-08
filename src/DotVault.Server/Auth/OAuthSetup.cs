@@ -22,10 +22,13 @@ public static class OAuthSetup
             .Configure<IOptions<DotVaultServerOptions>>((jwt, serverOpts) =>
                 ConfigureJwtBearer(jwt, serverOpts.Value.Auth.OAuth));
 
+        services.AddHttpContextAccessor();
+        services.AddScoped<AdminAccessEvaluator>();
+        services.AddScoped<IAuthorizationHandler, DotVaultAdminAuthorizationHandler>();
         services.AddAuthorization();
         services.AddOptions<AuthorizationOptions>()
             .Configure<IOptions<DotVaultServerOptions>>((auth, serverOpts) =>
-                ConfigureAuthorizationPolicies(auth, serverOpts.Value.Auth.OAuth));
+                ConfigureAuthorizationPolicies(auth));
 
         services.AddOptions<ForwardedHeadersOptions>()
             .Configure<IOptions<DotVaultServerOptions>>((forwarded, serverOpts) =>
@@ -75,12 +78,12 @@ public static class OAuthSetup
         };
     }
 
-    private static void ConfigureAuthorizationPolicies(AuthorizationOptions auth, OAuthOptions oauth)
+    private static void ConfigureAuthorizationPolicies(AuthorizationOptions auth)
     {
         auth.AddPolicy(AuthenticatedPolicyName, policy => policy.RequireAuthenticatedUser());
         auth.AddPolicy(AdminPolicyName, policy => policy
             .RequireAuthenticatedUser()
-            .RequireRole(oauth.AdminRole));
+            .AddRequirements(new DotVaultAdminRequirement()));
     }
 
     private static void ConfigureForwardedHeaders(ForwardedHeadersOptions options, ForwardedHeadersConfig config)

@@ -60,6 +60,48 @@ public static class DotVaultDbContextCommands
     public static void RemoveContextClient(this DotVaultDbContext db, ContextClient client) =>
         db.ContextClients.Remove(client);
 
+    public static void AddAdminClient(this DotVaultDbContext db, AdminClient client) =>
+        db.AdminClients.Add(client);
+
+    public static Task<AdminClient?> FindAdminClientForUpdateAsync(
+        this DotVaultDbContext db,
+        string oauthClientId,
+        CancellationToken ct = default) =>
+        db.AdminClients.FirstOrDefaultAsync(x => x.OAuthClientId == oauthClientId, ct);
+
+    public static async Task<AdminClient> UpsertAdminClientAsync(
+        this DotVaultDbContext db,
+        string oauthClientId,
+        string allowedIpRanges,
+        string? description,
+        DateTimeOffset now,
+        CancellationToken ct = default)
+    {
+        var existing = await db.FindAdminClientForUpdateAsync(oauthClientId, ct);
+        if (existing is not null)
+        {
+            existing.AllowedIpRanges = allowedIpRanges;
+            existing.Description = description;
+            existing.UpdatedAtUtc = now;
+            return existing;
+        }
+
+        var created = new AdminClient
+        {
+            Id = Guid.NewGuid(),
+            OAuthClientId = oauthClientId,
+            AllowedIpRanges = allowedIpRanges,
+            Description = description,
+            CreatedAtUtc = now,
+            UpdatedAtUtc = now
+        };
+        db.AdminClients.Add(created);
+        return created;
+    }
+
+    public static void RemoveAdminClient(this DotVaultDbContext db, AdminClient client) =>
+        db.AdminClients.Remove(client);
+
     public static void AddSecretWithVersion(this DotVaultDbContext db, Secret secret, SecretVersion version)
     {
         db.Secrets.Add(secret);
