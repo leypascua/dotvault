@@ -15,10 +15,12 @@ public static class PersistenceRegistration
                 $"ConnectionStrings:{DotVaultServerOptionsValidator.DbConnectionStringName} is required.");
 
         if (string.Equals(provider, "Sqlite", StringComparison.OrdinalIgnoreCase))
-            return RegisterSqlite(services, connectionString);
+            return RegisterSqlite(services, connectionString)
+                .AddHostedService<DatabaseSchemaVerificationHostedService>();
 
         if (string.Equals(provider, "SqlServer", StringComparison.OrdinalIgnoreCase))
-            return RegisterSqlServer(services, connectionString);
+            return RegisterSqlServer(services, connectionString)
+                .AddHostedService<DatabaseSchemaVerificationHostedService>();
 
         throw new InvalidOperationException($"Unsupported database provider '{provider}'. Use 'Sqlite' or 'SqlServer'.");
     }

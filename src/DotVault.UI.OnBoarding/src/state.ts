@@ -51,29 +51,35 @@ const CONTEXT_NAME_RE = /^[A-Za-z0-9._-]{1,128}$/;
 
 export function createInitialState(status: OnboardingStatusResponse): WizardState {
   const d = status.defaults;
+  const prep = status.preparation;
+  const prepDefaults = prep?.defaults ?? null;
+  const initialProvider =
+    prep?.isPrepared && prep.databaseProvider
+      ? prep.databaseProvider
+      : d.databaseProvider || 'Sqlite';
   const defaultIp = status.callerIp ? `${status.callerIp}/32` : '127.0.0.1/32';
   return {
     step: 0,
     maxStepReached: 0,
     status,
     tokenVerified: false,
-    dbProvider: d.databaseProvider,
-    dbConnectionString: d.databaseProvider === 'Sqlite' ? d.defaultSqliteConnectionString : '',
+    dbProvider: initialProvider,
+    dbConnectionString: initialProvider === 'Sqlite' ? d.defaultSqliteConnectionString : '',
     dbVerified: false,
     dbTestResult: null,
-    oauthMetadataAddress: '',
-    oauthIssuer: '',
+    oauthMetadataAddress: prepDefaults?.oauthMetadataAddress ?? '',
+    oauthIssuer: prepDefaults?.oauthIssuer ?? '',
     oauthAudience: d.oauthAudience ?? 'dotvault-server',
     oauthRolesClaim: d.oauthRolesClaim ?? 'roles',
     oauthAdminRole: d.oauthAdminRole ?? 'dotvault.Admin',
     oauthClientIdClaim: d.oauthClientIdClaim ?? '',
-    oauthRequireHttpsMetadata: d.oauthRequireHttpsMetadata ?? true,
+    oauthRequireHttpsMetadata: prepDefaults?.oauthRequireHttpsMetadata ?? d.oauthRequireHttpsMetadata ?? true,
     oauthTestResult: null,
     cacheSecretTtlMinutes: d.cacheSecretTtlMinutes,
     kmsKekLifetimeDays: d.kmsKekLifetimeDays,
-    kmsPath: '',
-    pathBase: '',
-    forwardedHeadersEnabled: false,
+    kmsPath: prepDefaults?.kmsPath ?? '',
+    pathBase: prepDefaults?.pathBase ?? '',
+    forwardedHeadersEnabled: prepDefaults?.forwardedHeadersEnabled ?? false,
     knownProxiesText: '',
     knownNetworksText: '',
     adminClientId: '',

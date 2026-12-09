@@ -115,7 +115,7 @@ public sealed class OnboardingE2ETests : IDisposable
             Assert.False(unmigrated.SchemaReady);
             Assert.False(unmigrated.WillCreateOnInitialize);
             Assert.NotEmpty(unmigrated.PendingMigrations);
-            Assert.Contains("SqliteDotVaultDbContext", unmigrated.MigrationCommandHint);
+            Assert.Contains("DotVault.Server database migrate --provider Sqlite", unmigrated.MigrationCommandHint);
             Assert.Contains(unmigrated.Diagnostics, d => d.Severity == DiagnosticSeverity.Warning && d.Code == "DatabaseMigrationsPending" && !string.IsNullOrWhiteSpace(d.Remediation));
 
             var unmigratedReq = new CompleteOnboardingRequest(
@@ -362,6 +362,106 @@ public sealed class OnboardingE2ETests : IDisposable
         await using var verifyDb = new SqliteDotVaultDbContext(opts);
         Assert.Equal(0, await verifyDb.CountContextsAsync());
         Assert.Equal(1, await verifyDb.CountAdminClientsAsync());
+    }
+
+    [Fact]
+    public async Task Onboarding_UnpreparedHost_OffersOnlySqliteAndRejectsSqlServerFailClosed()
+    {
+        using var factory = new OnboardingTestFactory(_oidc, _clock, () => { });
+        using var client = factory.CreateClient();
+
+        var status = await client.GetFromJsonAsync<OnboardingStatusResponse>("/api/onboarding/status");
+        Assert.NotNull(status);
+        Assert.Equal(["Sqlite"], status!.AllowedDatabaseProviders);
+        Assert.False(status.DatabaseProviderLocked);
+        Assert.False(status.Preparation.IsPrepared);
+
+        var setupToken = File.ReadAllText(status.TokenFilePath!).Trim();
+        client.DefaultRequestHeaders.Add(OnboardingTokenStore.TokenHeaderName, setupToken);
+
+        var testResp = await client.PostAsJsonAsync(
+            "/api/onboarding/test-database",
+            new TestDatabaseRequest("SqlServer", "Server=localhost;Database=DotVault;Trusted_Connection=True;"));
+        Assert.Equal(HttpStatusCode.BadRequest, testResp.StatusCode);
+        var testProblem = await testResp.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.Equal("SqlServerRequiresCliInstall", testProblem.GetProperty("errorCode").GetString());
+
+        var completeResp = await client.PostAsJsonAsync(
+            "/api/onboarding/complete",
+            new CompleteOnboardingRequest(
+                new OnboardingDatabaseInput("SqlServer", "Server=localhost;Database=DotVault;Trusted_Connection=True;"),
+                new OnboardingOAuthInput(TestOidcServer.MetadataAddress, TestOidcServer.Issuer),
+                new OnboardingAdminClientInput("admin-1", "127.0.0.1/32")));
+        Assert.Equal(HttpStatusCode.BadRequest, completeResp.StatusCode);
+        var completeProblem = await completeResp.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.Equal("SqlServerRequiresCliInstall", completeProblem.GetProperty("errorCode").GetString());
+    }
+
+    [Fact]
+    public async Task Onboarding_PreparedForSqlServer_LocksProviderToSqlServerAndExposesNonSecretPrefills()
+    {
+        DotVault.Server.Configuration.InstallationPreparationStore.Write(_tempDir, new(
+            DotVault.Server.Configuration.InstallationPreparationStore.CurrentSchemaVersion,
+            "Testing",
+            "SqlServer",
+            _clock.GetUtcNow().ToUniversalTime(),
+            ["20261208103213_InitialCreate", "20261208114253_AddAdminClients"],
+            new(TestOidcServer.MetadataAddress, TestOidcServer.Issuer, false, Path.Combine(_tempDir, "kms"), "/DotVault", true)));
+
+        using var factory = new OnboardingTestFactory(_oidc, _clock, () => { });
+        using var client = factory.CreateClient();
+
+        var status = await client.GetFromJsonAsync<OnboardingStatusResponse>("/api/onboarding/status");
+        Assert.NotNull(status);
+        Assert.Equal(["SqlServer"], status!.AllowedDatabaseProviders);
+        Assert.True(status.DatabaseProviderLocked);
+        Assert.Equal("SqlServer", status.Defaults.DatabaseProvider);
+        Assert.True(status.Preparation.IsPrepared);
+        Assert.Equal(TestOidcServer.MetadataAddress, status.Preparation.Defaults?.OAuthMetadataAddress);
+        Assert.Equal("/DotVault", status.Preparation.Defaults?.PathBase);
+
+        var setupToken = File.ReadAllText(status.TokenFilePath!).Trim();
+        client.DefaultRequestHeaders.Add(OnboardingTokenStore.TokenHeaderName, setupToken);
+
+        // Sqlite is rejected while locked to SqlServer
+        var testResp = await client.PostAsJsonAsync(
+            "/api/onboarding/test-database",
+            new TestDatabaseRequest("Sqlite", $"Data Source={_dbPath}"));
+        Assert.Equal(HttpStatusCode.BadRequest, testResp.StatusCode);
+        var problem = await testResp.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.Equal("DatabaseProviderLocked", problem.GetProperty("errorCode").GetString());
+    }
+
+    [Fact]
+    public async Task Onboarding_PreparedForSqlite_DeletesPreparationMarkerOnCompletion()
+    {
+        var connString = $"Data Source={_dbPath}";
+        var opts = new DbContextOptionsBuilder<SqliteDotVaultDbContext>().UseSqlite(connString).Options;
+        await using (var db = new SqliteDotVaultDbContext(opts))
+            await db.Database.MigrateAsync();
+
+        DotVault.Server.Configuration.InstallationPreparationStore.Write(_tempDir, new(
+            DotVault.Server.Configuration.InstallationPreparationStore.CurrentSchemaVersion,
+            "Testing",
+            "Sqlite",
+            _clock.GetUtcNow().ToUniversalTime(),
+            ["20261208103208_InitialCreate", "20261208114248_AddAdminClients"],
+            null));
+
+        using var factory = new OnboardingTestFactory(_oidc, _clock, () => { });
+        using var client = factory.CreateClient();
+        var status = await client.GetFromJsonAsync<OnboardingStatusResponse>("/api/onboarding/status");
+        var setupToken = File.ReadAllText(status!.TokenFilePath!).Trim();
+        client.DefaultRequestHeaders.Add(OnboardingTokenStore.TokenHeaderName, setupToken);
+
+        var resp = await client.PostAsJsonAsync(
+            "/api/onboarding/complete",
+            new CompleteOnboardingRequest(
+                new OnboardingDatabaseInput("Sqlite", connString),
+                new OnboardingOAuthInput(TestOidcServer.MetadataAddress, TestOidcServer.Issuer, Audience: TestOidcServer.Audience),
+                new OnboardingAdminClientInput("admin-prepared", "127.0.0.1/32")));
+        Assert.Equal(HttpStatusCode.OK, resp.StatusCode);
+        Assert.False(File.Exists(DotVault.Server.Configuration.InstallationPreparationStore.GetMarkerPath(_tempDir)));
     }
 
     public void Dispose()

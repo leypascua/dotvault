@@ -42,8 +42,11 @@ public sealed class DotVaultTestFactory : WebApplicationFactory<Program>
         if (_migrated)
             return;
 
-        using var scope = Services.CreateScope();
-        var db = scope.ServiceProvider.GetRequiredService<SqliteDotVaultDbContext>();
+        var dbPath = Path.Combine(_tempDir, "dotvault.db");
+        var opts = new DbContextOptionsBuilder<SqliteDotVaultDbContext>()
+            .UseSqlite($"Data Source={dbPath}")
+            .Options;
+        await using var db = new SqliteDotVaultDbContext(opts);
         await db.Database.MigrateAsync();
         _migrated = true;
     }

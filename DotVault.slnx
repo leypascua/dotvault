@@ -1,10 +1,12 @@
 <Solution>
   <Folder Name="/src/">
+    <Project Path="src/DotVault.Cli.Core/DotVault.Cli.Core.csproj" />
     <Project Path="src/DotVault.Cli/DotVault.Cli.csproj" />
     <Project Path="src/DotVault.Client/DotVault.Client.csproj" />
     <Project Path="src/DotVault.Server/DotVault.Server.csproj" />
   </Folder>
   <Folder Name="/tests/">
+    <Project Path="tests/DotVault.Cli.Tests/DotVault.Cli.Tests.csproj" />
     <Project Path="tests/DotVault.Client.Tests/DotVault.Client.Tests.csproj" />
     <Project Path="tests/DotVault.Server.Tests/DotVault.Server.Tests.csproj" />
   </Folder>

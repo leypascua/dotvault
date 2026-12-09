@@ -103,6 +103,7 @@ public sealed class OnboardingCompletionService(
 
         RestrictedFileWriter.WriteAllText(envFilePath, serialized.Value, overwrite: false);
         tokenStore.MarkCompleted();
+        InstallationPreparationStore.TryDelete(bootstrapContext.ConfigurationDirectory);
         steps.Add(new OnboardingExecutionStep(
             "write-env",
             "Write restricted configuration & lock onboarding",
@@ -233,9 +234,11 @@ public sealed class OnboardingCompletionService(
         return new ValidatedOnboardingInput(doc, admin.Value, initialContext.Value);
     }
 
-    private static Result<(string Provider, string ConnectionString)> ValidateDatabaseInput(OnboardingDatabaseInput db)
+    private Result<(string Provider, string ConnectionString)> ValidateDatabaseInput(OnboardingDatabaseInput db)
     {
-        var provider = OnboardingDatabaseValidator.NormalizeProvider(db.Provider);
+        var preparation = InstallationPreparationStore.TryReadForEnvironment(
+            bootstrapContext.ConfigurationDirectory, bootstrapContext.EnvironmentName);
+        var provider = OnboardingDatabaseValidator.ValidateAllowedProvider(db.Provider, preparation);
         if (provider.IsFailure)
             return provider.Error;
 

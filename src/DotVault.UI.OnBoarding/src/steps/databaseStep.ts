@@ -1,5 +1,5 @@
 import { OnboardingApiClient, OnboardingApiError } from '../api';
-import { clear, createCopyBox, createField, el, renderDiagnostics } from '../dom';
+import { clear, createCopyBox, createField, createNotice, el, renderDiagnostics } from '../dom';
 import type { WizardState } from '../state';
 import type { TestDatabaseResponse } from '../types';
 
@@ -10,18 +10,37 @@ export function renderDatabaseStep(
   onBack: () => void,
   onNext: () => void
 ): void {
+  const allowedProviders =
+    state.status.allowedDatabaseProviders?.length > 0
+      ? state.status.allowedDatabaseProviders
+      : ['Sqlite'];
+  if (!allowedProviders.includes(state.dbProvider)) {
+    state.dbProvider = allowedProviders[0];
+  }
+  const isLocked = state.status.databaseProviderLocked || allowedProviders.length <= 1;
+  const isPrepared = state.status.preparation?.isPrepared === true;
+
   root.append(
     el('h2', 'title is-4', '2. Database Configuration'),
     el(
       'p',
       'mb-4',
-      'Configure SQLite or SQL Server. A brand-new SQLite file is created and migrated automatically on initialization; existing databases and SQL Server require pre-applied EF Core migrations.'
+      isPrepared
+        ? `Database provider is locked to ${state.dbProvider} from CLI installation preparation. Provide the least-privilege runtime connection string below.`
+        : 'A brand-new SQLite file is created and migrated automatically on initialization. SQL Server requires CLI environment preparation first.'
+    ),
+    createNotice(
+      isPrepared ? 'is-success' : 'is-info',
+      isPrepared
+        ? `${state.dbProvider} schema was prepared via 'DotVault.Server install'. Enter the least-privilege runtime (DML-only) connection string and click Test Connection.`
+        : "Only SQLite is available for direct onboarding. For SQL Server, run 'DotVault.Server prepare' and 'DotVault.Server install' with a DDL-privileged account, then reload this page."
     )
   );
 
   const selectWrap = el('div', 'select is-fullwidth');
   const providerSelect = el('select');
-  for (const p of ['Sqlite', 'SqlServer']) {
+  providerSelect.disabled = isLocked;
+  for (const p of allowedProviders) {
     const opt = el('option', undefined, p);
     opt.value = p;
     opt.selected = state.dbProvider === p;

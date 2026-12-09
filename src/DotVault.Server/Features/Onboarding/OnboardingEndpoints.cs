@@ -125,8 +125,11 @@ public static class OnboardingHostSetup
 
         var guarded = app.MapGroup("/api/onboarding").AddEndpointFilter<OnboardingTokenFilter>();
         guarded.MapPost("/verify-token", () => Results.Ok(new { valid = true }));
-        guarded.MapPost("/test-database", async (TestDatabaseRequest req, CancellationToken ct) =>
-            (await OnboardingDatabaseValidator.TestAsync(req, ct)).ToHttpResult());
+        guarded.MapPost("/test-database", async (
+            TestDatabaseRequest req,
+            DotVaultBootstrapContext bootstrapContext,
+            CancellationToken ct) =>
+            (await HandleTestDatabaseAsync(req, bootstrapContext, ct)).ToHttpResult());
         guarded.MapPost("/test-oauth", async (TestOAuthRequest req, OnboardingOidcValidator validator, CancellationToken ct) =>
             (await validator.TestAsync(req, ct)).ToHttpResult());
         guarded.MapPost("/test-client-credentials", async (
@@ -138,6 +141,20 @@ public static class OnboardingHostSetup
         guarded.MapPost("/complete", HandleCompleteAsync);
     }
 
+    private static async Task<Common.Result<TestDatabaseResponse>> HandleTestDatabaseAsync(
+        TestDatabaseRequest req,
+        DotVaultBootstrapContext bootstrapContext,
+        CancellationToken ct)
+    {
+        var preparation = InstallationPreparationStore.TryReadForEnvironment(
+            bootstrapContext.ConfigurationDirectory, bootstrapContext.EnvironmentName);
+        var allowed = OnboardingDatabaseValidator.ValidateAllowedProvider(req.Provider, preparation);
+        if (allowed.IsFailure)
+            return allowed.Error;
+
+        return await OnboardingDatabaseValidator.TestAsync(req with { Provider = allowed.Value }, ct);
+    }
+
     private static IResult BuildStatusResult(
         HttpContext httpContext,
         DotVaultBootstrapContext bootstrapContext,
@@ -147,18 +164,40 @@ public static class OnboardingHostSetup
             ? IpAllowlistMatcher.NormalizeIp(ip).ToString()
             : "127.0.0.1";
 
+        var preparation = InstallationPreparationStore.TryReadForEnvironment(
+            bootstrapContext.ConfigurationDirectory, bootstrapContext.EnvironmentName);
+        var defaultProvider = preparation?.DatabaseProvider ?? "Sqlite";
+        string[] allowedProviders = [defaultProvider];
         var defaultSqliteConn = $"Data Source={Path.Combine(Directory.GetCurrentDirectory(), "dotvault.db")}";
         var defaults = new OnboardingDefaultsDto(
-            "Sqlite", defaultSqliteConn, "dotvault-server", "roles", "dotvault.Admin", "", true, 15, 90);
+            defaultProvider, defaultSqliteConn, "dotvault-server", "roles", "dotvault.Admin", "", true, 15, 90);
         var response = new OnboardingStatusResponse(
             bootstrapContext.EnvironmentName,
             bootstrapContext.ConfigurationDirectory,
             tokenStore.TokenSource,
             tokenStore.TokenFilePath,
             callerIp,
-            defaults);
+            defaults,
+            allowedProviders,
+            preparation is not null,
+            ToPreparationDto(preparation));
 
         return Results.Ok(response);
+    }
+
+    private static OnboardingPreparationDto ToPreparationDto(InstallationPreparationMarker? marker)
+    {
+        if (marker is null)
+            return new OnboardingPreparationDto(false, null, null, null);
+
+        var d = marker.Defaults;
+        var defaultsDto = d is null
+            ? null
+            : new OnboardingPreparationDefaultsDto(
+                d.OAuthMetadataAddress, d.OAuthIssuer, d.OAuthRequireHttpsMetadata,
+                d.KmsPath, d.PathBase, d.ForwardedHeadersEnabled);
+
+        return new OnboardingPreparationDto(true, marker.DatabaseProvider, marker.PreparedAtUtc, defaultsDto);
     }
 
     private static async Task<IResult> HandleCompleteAsync(

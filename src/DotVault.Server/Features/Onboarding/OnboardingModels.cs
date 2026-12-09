@@ -34,13 +34,30 @@ public sealed record OnboardingDefaultsDto(
     int CacheSecretTtlMinutes,
     int KmsKekLifetimeDays);
 
+public sealed record OnboardingPreparationDefaultsDto(
+    [property: JsonPropertyName("oauthMetadataAddress")] string? OAuthMetadataAddress,
+    [property: JsonPropertyName("oauthIssuer")] string? OAuthIssuer,
+    [property: JsonPropertyName("oauthRequireHttpsMetadata")] bool? OAuthRequireHttpsMetadata,
+    string? KmsPath,
+    string? PathBase,
+    bool? ForwardedHeadersEnabled);
+
+public sealed record OnboardingPreparationDto(
+    bool IsPrepared,
+    string? DatabaseProvider,
+    DateTimeOffset? PreparedAtUtc,
+    OnboardingPreparationDefaultsDto? Defaults);
+
 public sealed record OnboardingStatusResponse(
     string EnvironmentName,
     string ConfigurationDirectory,
     string TokenSource,
     string? TokenFilePath,
     string CallerIp,
-    OnboardingDefaultsDto Defaults);
+    OnboardingDefaultsDto Defaults,
+    IReadOnlyList<string> AllowedDatabaseProviders,
+    bool DatabaseProviderLocked,
+    OnboardingPreparationDto Preparation);
 
 public sealed record TestDatabaseRequest(string Provider, string ConnectionString);
 

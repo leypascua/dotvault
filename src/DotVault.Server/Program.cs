@@ -1,6 +1,7 @@
 using DotVault.KeyManagement;
 using DotVault.Server.Auth;
 using DotVault.Server.Caching;
+using DotVault.Server.Cli;
 using DotVault.Server.Configuration;
 using DotVault.Server.Data.Persistence;
 using DotVault.Server.Features.AdminClients;
@@ -9,6 +10,9 @@ using DotVault.Server.Features.Contexts;
 using DotVault.Server.Features.Onboarding;
 using DotVault.Server.Features.Secrets;
 using Microsoft.Extensions.Options;
+
+if (ServerCliHost.IsCliInvocation(args))
+    return await ServerCliHost.RunAsync(args);
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -23,6 +27,7 @@ var app = startupMode == DotVaultStartupMode.Onboarding
     : BuildNormalApp(builder, configDir);
 
 app.Run();
+return 0;
 
 static WebApplication BuildOnboardingApp(WebApplicationBuilder builder, DotVaultBootstrapContext bootstrapContext)
 {
@@ -36,6 +41,7 @@ static WebApplication BuildOnboardingApp(WebApplicationBuilder builder, DotVault
 static WebApplication BuildNormalApp(WebApplicationBuilder builder, string configDir)
 {
     OnboardingTokenStore.CleanupStaleTokenFile(configDir);
+    InstallationPreparationStore.TryDelete(configDir);
 
     var bootstrapContext = builder.Configuration.ConfigureDotVaultConfiguration(
         fallbackDirectory: builder.Environment.ContentRootPath);

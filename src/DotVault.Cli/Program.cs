@@ -1,1 +1,3 @@
-﻿Console.WriteLine("Hello, World!");
+﻿using DotVault.Cli;
+
+return await CliHost.RunAsync(args);

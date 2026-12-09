@@ -27,6 +27,22 @@ export interface OnboardingDefaults {
   kmsKekLifetimeDays: number;
 }
 
+export interface OnboardingPreparationDefaults {
+  oauthMetadataAddress: string | null;
+  oauthIssuer: string | null;
+  oauthRequireHttpsMetadata: boolean | null;
+  kmsPath: string | null;
+  pathBase: string | null;
+  forwardedHeadersEnabled: boolean | null;
+}
+
+export interface OnboardingPreparation {
+  isPrepared: boolean;
+  databaseProvider: string | null;
+  preparedAtUtc: string | null;
+  defaults: OnboardingPreparationDefaults | null;
+}
+
 export interface OnboardingStatusResponse {
   environmentName: string;
   configurationDirectory: string;
@@ -34,6 +50,9 @@ export interface OnboardingStatusResponse {
   tokenFilePath: string | null;
   callerIp: string;
   defaults: OnboardingDefaults;
+  allowedDatabaseProviders: string[];
+  databaseProviderLocked: boolean;
+  preparation: OnboardingPreparation;
 }
 
 export interface TestDatabaseRequest {

@@ -1,5 +1,6 @@
 using System.Data.Common;
 using DotVault.Server.Common;
+using DotVault.Server.Configuration;
 using DotVault.Server.Data.Persistence;
 using Microsoft.Data.SqlClient;
 using Microsoft.Data.Sqlite;
@@ -21,6 +22,27 @@ public static class OnboardingDatabaseValidator
             return Result.Success("SqlServer");
 
         return Error.Validation("InvalidDatabaseProvider", "Database provider must be 'Sqlite' or 'SqlServer'.");
+    }
+
+    public static Result<string> ValidateAllowedProvider(string? rawProvider, InstallationPreparationMarker? preparation)
+    {
+        var normalized = NormalizeProvider(rawProvider);
+        if (normalized.IsFailure)
+            return normalized.Error;
+
+        if (preparation is null)
+            return normalized.Value == "Sqlite"
+                ? normalized
+                : Error.Validation(
+                    "SqlServerRequiresCliInstall",
+                    "SQL Server onboarding requires running 'DotVault.Server prepare' and 'DotVault.Server install' first with a DDL-privileged account.");
+
+        if (!string.Equals(normalized.Value, preparation.DatabaseProvider, StringComparison.OrdinalIgnoreCase))
+            return Error.Validation(
+                "DatabaseProviderLocked",
+                $"Database provider is locked to '{preparation.DatabaseProvider}' by CLI installation preparation.");
+
+        return normalized;
     }
 
     public static Result<DotVaultDbContext> CreateContext(string provider, string? connectionString)
@@ -96,11 +118,11 @@ public static class OnboardingDatabaseValidator
 
     public static string FormatMigrationHint(string provider)
     {
-        var contextName = string.Equals(provider, "SqlServer", StringComparison.OrdinalIgnoreCase)
-            ? nameof(SqlServerDotVaultDbContext)
-            : nameof(SqliteDotVaultDbContext);
+        var normalized = string.Equals(provider, "SqlServer", StringComparison.OrdinalIgnoreCase)
+            ? "SqlServer"
+            : "Sqlite";
 
-        return $"dotnet ef database update --project src/DotVault.Server --context {contextName}";
+        return $"DotVault.Server database migrate --provider {normalized} --connection \"<ddl-connection-string>\"";
     }
 
     private static async Task<Result<TestDatabaseResponse>> TestSqliteAsync(string? connectionString, CancellationToken ct)
@@ -157,12 +179,16 @@ public static class OnboardingDatabaseValidator
         return diagnostics;
     }
 
-    private static Result ValidateTargetDirectoryWritable(string fullPath)
+    internal static Result ValidateTargetDirectoryWritable(string fullPath)
     {
         var existingDir = FindNearestExistingDirectory(Path.GetDirectoryName(fullPath));
-        if (existingDir is null)
-            return Error.Validation("DatabasePathInvalid", "Target SQLite directory root does not exist.");
+        return existingDir is null
+            ? Error.Validation("DatabasePathInvalid", "Target directory root does not exist.")
+            : ValidateDirectoryWritable(existingDir);
+    }
 
+    internal static Result ValidateDirectoryWritable(string existingDir)
+    {
         var probeFile = Path.Combine(existingDir, $".dotvault-probe-{Guid.NewGuid():N}.tmp");
         try
         {
@@ -171,7 +197,7 @@ public static class OnboardingDatabaseValidator
         }
         catch (Exception ex) when (ex is UnauthorizedAccessException or IOException)
         {
-            return Error.Validation("DatabasePathNotWritable", "DotVault does not have write permission to the target SQLite directory.");
+            return Error.Validation("DatabasePathNotWritable", "DotVault does not have write permission to the target directory.");
         }
     }
 
@@ -302,7 +328,7 @@ public static class OnboardingDatabaseValidator
             $"Database already contains {adminCount} admin client(s) and {contextCount} context(s). Onboarding will upsert your entries without removing existing data."));
     }
 
-    private static OnboardingDiagnostic ClassifyDatabaseException(Exception ex, string provider)
+    internal static OnboardingDiagnostic ClassifyDatabaseException(Exception ex, string provider)
     {
         if (ex is OperationCanceledException)
         {
