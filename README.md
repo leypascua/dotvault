@@ -2,7 +2,7 @@
 
 Open-source (**MIT**) self-hosted alternative to Azure Key Vault for small self-hosted `.NET` applications.
 
-DotVault runs an ASP.NET Core Minimal API server (`.NET 10`) that stores envelope-encrypted secrets (`Context / Environment / Path / Key` with immutable integer versions and soft-delete) in SQLite or SQL Server via EF Core, wraps data encryption keys (DEKs) through a pluggable Key Management Service adapter (Windows DPAPI + SQLite KEK store with 90-day rotation and lazy re-wrapping), caches decrypted secrets in memory, and enforces OAuth/OIDC JWT authentication with role/client admin access and per-context client/IP allowlists.
+DotVault runs an ASP.NET Core Minimal API server (`.NET 10`) that stores envelope-encrypted secrets (`Context / Environment / Path / Key` with immutable integer versions and soft-delete) in SQLite or SQL Server via EF Core, wraps data encryption keys (DEKs) through a pluggable Key Management Service adapter (Windows DPAPI or cross-platform AES-256-GCM Master-Key KEK store with 90-day rotation and lazy re-wrapping), caches decrypted secrets in memory, and enforces OAuth/OIDC JWT authentication with role/client admin access and per-context client/IP allowlists.
 
 ## Solution & Projects
 
@@ -21,8 +21,9 @@ Solution file: `DotVault.slnx`
 
 ## Prerequisites, Build & Test
 
-- **.NET 10 SDK** (Windows x64 required at runtime for `DPAPIEncodedKeyProvider`; `.NET Framework 4.7.2` reference assemblies are restored via NuGet)
+- **.NET 10 SDK** (Windows x64 required at runtime for `DPAPIEncodedKeyProvider`; Linux/macOS/Windows supported via `MasterKeyEncodedKeyProvider`; `.NET Framework 4.7.2` reference assemblies are restored via NuGet)
 - **Node.js** (required for Release builds, which compile `src/DotVault.UI.OnBoarding` via MSBuild target `BuildOnboardingUi`)
+- **Docker / Docker Compose** (optional, for the self-contained local development stack)
 
 From repository root:
 
@@ -46,6 +47,74 @@ dotnet test DotVault.slnx -c Release --no-build
 
 - Set `DOTVAULT_SERVER_{ENVIRONMENT}_CONFIGURATION` to override the directory containing `.env*` and `appsettings.*.json`.
 - Any `${VAR}` placeholder in configuration values is expanded at startup (`${VAR:-default}` supplies a fallback); unresolved placeholders without a default **fail fast** at startup.
+
+## Key Management Providers
+
+`DotVault.Server` ships with two built-in `IKeyManagementProvider` implementations sharing `.keys/keks.db` and concurrency-safe 90-day KEK rotation:
+
+| Provider (`DOTVAULT_KMS_TYPE`) | Supported OS | Configuration |
+|---|---|---|
+| `DotVault.KeyManagement.DPAPIEncodedKeyProvider,DotVault.Server` *(default)* | Windows | Uses Windows DPAPI (`DataProtectionScope.LocalMachine`). Optional `DOTVAULT_KMS_PATH`. |
+| `DotVault.KeyManagement.MasterKeyEncodedKeyProvider,DotVault.Server` | Linux, Windows, macOS | Protects each KEK row with AES-256-GCM (AAD `master-kek:{kekId}`). Supply **either** `DOTVAULT_KMS_MASTER_KEY` (base64 32-byte key) **or** `DOTVAULT_KMS_MASTER_KEY_FILE` (path to UTF-8 file containing the base64 32-byte key) — configuring both or neither fails fast at startup. Optional `DOTVAULT_KMS_PATH`. |
+
+Generate a 256-bit (32-byte) base64 master key:
+
+```bash
+# Linux / macOS
+openssl rand -base64 32
+```
+
+```powershell
+# Windows (PowerShell)
+$bytes = [byte[]]::new(32)
+[System.Security.Cryptography.RandomNumberGenerator]::Fill($bytes)
+[Convert]::ToBase64String($bytes)
+```
+
+## Docker Compose Local Development
+
+Run a self-contained HTTPS dev stack (SQL Server 2022 + EF Core schema migration + pre-seeded `mock-oauth2-server` at `/auth/` + Caddy 2 internal CA + non-root `DotVault.Server` in Normal Mode) with all persistent runtime data isolated under gitignored `./var/`:
+
+1. **Create `.env` from `.env.example`** and set a strong `MSSQL_SA_PASSWORD` and a generated `DOTVAULT_KMS_MASTER_KEY`:
+   ```bash
+   cp .env.example .env
+   # Edit .env and set MSSQL_SA_PASSWORD and DOTVAULT_KMS_MASTER_KEY (openssl rand -base64 32)
+   ```
+2. **Add the dev hostname to your hosts file** (`/etc/hosts` on Linux/WSL2, and `C:\Windows\System32\drivers\etc\hosts` if testing from Windows):
+   ```text
+   127.0.0.1 dotvault.dev.greenova.de
+   ```
+3. **Build and start the stack:**
+   ```bash
+   docker compose build
+   docker compose up -d
+   ```
+   Startup runs automatically in order: `var-init` -> `sqlserver` -> `sqlserver-db-init` -> `dotvault-init` (`database migrate`) + `oidc` + `caddy` -> `dotvault-server`.
+4. **Trust Caddy's generated local Root CA** (exported with read-only public permissions to `./var/caddy/data/root.crt`; private key remains protected in `./var/caddy/data/caddy/`):
+   ```bash
+   # Ubuntu / Debian / WSL2 Linux
+   sudo cp ./var/caddy/data/root.crt /usr/local/share/ca-certificates/dotvault-caddy-local.crt
+   sudo update-ca-certificates
+   ```
+   ```powershell
+   # Windows (Elevated PowerShell)
+   certutil -addstore -f "ROOT" .\var\caddy\data\root.crt
+   ```
+5. **Verify and connect with `dotvault` CLI:**
+   ```bash
+   curl https://dotvault.dev.greenova.de/health
+   curl https://dotvault.dev.greenova.de/auth/.well-known/openid-configuration
+
+   dotvault profile set dev \
+     --endpoint https://dotvault.dev.greenova.de \
+     --token-url https://dotvault.dev.greenova.de/auth/token \
+     --client-id dotvault-admin --client-secret dev-secret --default
+   dotvault profile test
+   ```
+   - `client_id=dotvault-admin` (or scope `dotvault.admin`) receives `roles: ["dotvault.Admin"]` for immediate Admin CLI access.
+   - Any other `client_id` using `client_credentials` receives a non-admin token (`azp: <client_id>`) so you can register it with `dotvault clients add` and test `ContextClient` + IP allowlist rules.
+   - **Dev-only warning:** `mock-oauth2-server` accepts any non-empty `client_secret` by design and must never be used in production.
+   - To wipe all local runtime data cleanly: `docker compose down && rm -rf ./var`.
 
 ## First-Run Onboarding, IIS Pre-Onboarding CLI & Sub-Path Hosting
 
@@ -128,7 +197,7 @@ Authoritative design and contributor documentation lives in [`.docs/README.md`](
 
 - [Domain Ontology & Glossary](.docs/domain-ontology.md) — Core entities, secret/KEK lifecycles, input normalization, envelope wire layout, and KMS reflection contract.
 - [Features & Known Challenges](.docs/features-and-challenges.md) — Milestone status matrix and technical mitigations (DPAPI, dual migrations, cache vs KEK expiry, sub-path/proxy hosting, `.NET Framework 4.7.2`).
-- [Architectural Decision Log](.docs/decisions.md) — ADRs (`ADR-001`–`ADR-012`), config precedence, migration strategy, and approved OSS package list.
+- [Architectural Decision Log](.docs/decisions.md) — ADRs (`ADR-001`–`ADR-015`), config precedence, migration strategy, and approved OSS package list.
 - [Coding Standards & Testing Guide](.docs/code-style.md) — CQS/SRP, 20-line method cap, `Result<T>`/`Error` pattern, `DotVaultDbContext` extensions, security checklist, and testing strategy.
 
 ## License

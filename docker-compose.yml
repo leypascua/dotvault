@@ -1,0 +1,192 @@
+services:
+  var-init:
+    image: alpine:3.21
+    network_mode: none
+    command:
+      - sh
+      - -c
+      - >
+        mkdir -p /data-var/sqlserver /data-var/dotvault/keys /data-var/dotvault/config /data-var/caddy/data /data-var/caddy/config &&
+        chown -R 10001:0 /data-var/sqlserver &&
+        chown -R 1654:1654 /data-var/dotvault
+    volumes:
+      - ./var:/data-var
+    restart: "no"
+
+  sqlserver:
+    image: mcr.microsoft.com/mssql/server:2022-latest
+    depends_on:
+      var-init:
+        condition: service_completed_successfully
+    environment:
+      ACCEPT_EULA: "${ACCEPT_EULA:-Y}"
+      MSSQL_PID: "${MSSQL_PID:-Developer}"
+      MSSQL_SA_PASSWORD: "${MSSQL_SA_PASSWORD:?MSSQL_SA_PASSWORD must be set in .env}"
+    ports:
+      - "${SQLSERVER_PORT:-1433}:1433"
+    volumes:
+      - ./var/sqlserver:/var/opt/mssql
+    networks:
+      - dotvault_net
+    restart: unless-stopped
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - >
+          SQLCMD=$$(command -v sqlcmd || echo /opt/mssql-tools18/bin/sqlcmd);
+          "$$SQLCMD" -S localhost -U sa -P "$$MSSQL_SA_PASSWORD" -C -Q "SELECT 1" >/dev/null 2>&1 || exit 1
+      interval: 10s
+      timeout: 5s
+      retries: 15
+      start_period: 20s
+
+  sqlserver-db-init:
+    image: mcr.microsoft.com/mssql/server:2022-latest
+    depends_on:
+      sqlserver:
+        condition: service_healthy
+    environment:
+      MSSQL_SA_PASSWORD: "${MSSQL_SA_PASSWORD:?MSSQL_SA_PASSWORD must be set in .env}"
+      DOTVAULT_DB_NAME: "${DOTVAULT_DB_NAME:-DotVault}"
+    entrypoint:
+      - /bin/bash
+      - -euo
+      - pipefail
+      - -c
+    command:
+      - >
+        SQLCMD=$$(command -v sqlcmd || echo /opt/mssql-tools18/bin/sqlcmd);
+        "$$SQLCMD" -S sqlserver,1433 -U sa -P "$$MSSQL_SA_PASSWORD" -C -b
+        -Q "IF DB_ID(N'$${DOTVAULT_DB_NAME}') IS NULL CREATE DATABASE [$${DOTVAULT_DB_NAME}];"
+    networks:
+      - dotvault_net
+    restart: "no"
+
+  dotvault-init:
+    build:
+      context: .
+      dockerfile: docker/DotVault.Server.Dockerfile
+    image: dotvault-server:local
+    depends_on:
+      sqlserver-db-init:
+        condition: service_completed_successfully
+    environment:
+      DOTVAULT_DB_PROVIDER: "${DOTVAULT_DB_PROVIDER:-SqlServer}"
+      DOTVAULT_INSTALL_DB_CONNECTION_STRING: "Server=sqlserver,1433;Database=${DOTVAULT_DB_NAME:-DotVault};User Id=sa;Password=${MSSQL_SA_PASSWORD:?MSSQL_SA_PASSWORD must be set in .env};TrustServerCertificate=True;Encrypt=True;"
+    command:
+      - database
+      - migrate
+    networks:
+      - dotvault_net
+    restart: "no"
+
+  oidc:
+    image: ghcr.io/navikt/mock-oauth2-server:6
+    depends_on:
+      var-init:
+        condition: service_completed_successfully
+    environment:
+      SERVER_PORT: "8080"
+      JSON_CONFIG_PATH: "/config/config.json"
+    volumes:
+      - ./docker/mock-oauth2/config.json:/config/config.json:ro
+    networks:
+      - dotvault_net
+    restart: unless-stopped
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - "wget -q -O /dev/null http://127.0.0.1:8080/isalive || exit 1"
+      interval: 5s
+      timeout: 5s
+      retries: 15
+      start_period: 5s
+
+  caddy:
+    image: caddy:2-alpine
+    depends_on:
+      var-init:
+        condition: service_completed_successfully
+    environment:
+      DOTVAULT_HOST: "${DOTVAULT_HOST:-dotvault.dev.greenova.de}"
+    ports:
+      - "${CADDY_HTTP_PORT:-80}:80"
+      - "${CADDY_HTTPS_PORT:-443}:443"
+    volumes:
+      - ./docker/caddy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./var/caddy/data:/data
+      - ./var/caddy/config:/config
+    networks:
+      dotvault_net:
+        aliases:
+          - "${DOTVAULT_HOST:-dotvault.dev.greenova.de}"
+    restart: unless-stopped
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - >
+          test -s /data/caddy/pki/authorities/local/root.crt &&
+          (cmp -s /data/caddy/pki/authorities/local/root.crt /data/root.crt ||
+            (cp /data/caddy/pki/authorities/local/root.crt /data/root.crt.tmp &&
+             chmod 0644 /data/root.crt.tmp &&
+             mv /data/root.crt.tmp /data/root.crt)) &&
+          wget -q -O /dev/null http://127.0.0.1:2019/config/ || exit 1
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 5s
+
+  dotvault-server:
+    build:
+      context: .
+      dockerfile: docker/DotVault.Server.Dockerfile
+    image: dotvault-server:local
+    depends_on:
+      dotvault-init:
+        condition: service_completed_successfully
+      oidc:
+        condition: service_healthy
+      caddy:
+        condition: service_healthy
+    environment:
+      ASPNETCORE_ENVIRONMENT: "${DOTVAULT_ENVIRONMENT:-Development}"
+      DOTVAULT_INITIALIZED: "true"
+      DOTVAULT_DB_PROVIDER: "${DOTVAULT_DB_PROVIDER:-SqlServer}"
+      DOTVAULT_DB_CONNECTION_STRING: "Server=sqlserver,1433;Database=${DOTVAULT_DB_NAME:-DotVault};User Id=sa;Password=${MSSQL_SA_PASSWORD:?MSSQL_SA_PASSWORD must be set in .env};TrustServerCertificate=True;Encrypt=True;"
+      DOTVAULT_KMS_TYPE: "${DOTVAULT_KMS_TYPE:-DotVault.KeyManagement.MasterKeyEncodedKeyProvider,DotVault.Server}"
+      DOTVAULT_KMS_PATH: "/var/dotvault/keys"
+      DOTVAULT_KMS_MASTER_KEY: "${DOTVAULT_KMS_MASTER_KEY:-}"
+      DOTVAULT_KMS_MASTER_KEY_FILE: "${DOTVAULT_KMS_MASTER_KEY_FILE:-}"
+      DOTVAULT_KMS_KEK_LIFETIME_DAYS: "${DOTVAULT_KMS_KEK_LIFETIME_DAYS:-90}"
+      DOTVAULT_CACHE_SECRET_TTL_MINUTES: "${DOTVAULT_CACHE_SECRET_TTL_MINUTES:-15}"
+      OAUTH_METADATA_ADDRESS: "https://${DOTVAULT_HOST:-dotvault.dev.greenova.de}/auth/.well-known/openid-configuration"
+      OAUTH_ISSUER: "https://${DOTVAULT_HOST:-dotvault.dev.greenova.de}/auth"
+      OAUTH_AUDIENCE: "${OAUTH_AUDIENCE:-dotvault-server}"
+      OAUTH_ROLES_CLAIM: "${OAUTH_ROLES_CLAIM:-roles}"
+      OAUTH_ADMIN_ROLE: "${OAUTH_ADMIN_ROLE:-dotvault.Admin}"
+      OAUTH_CLIENT_ID_CLAIM: "${OAUTH_CLIENT_ID_CLAIM:-azp}"
+      OAUTH_REQUIRE_HTTPS_METADATA: "${OAUTH_REQUIRE_HTTPS_METADATA:-true}"
+      DOTVAULT_FORWARDED_HEADERS_ENABLED: "true"
+      DotVault__Server__Auth__ForwardedHeaders__KnownNetworks__0: "${DOTVAULT_DOCKER_SUBNET:-172.28.0.0/24}"
+      DOTVAULT_EXTRA_CA_CERT: "/caddy-data/root.crt"
+    volumes:
+      - ./var/dotvault:/var/dotvault
+      - ./var/caddy/data:/caddy-data:ro
+    networks:
+      - dotvault_net
+    restart: unless-stopped
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - "curl -fsS http://127.0.0.1:8080/health || exit 1"
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+
+networks:
+  dotvault_net:
+    driver: bridge
+    ipam:
+      config:
+        - subnet: ${DOTVAULT_DOCKER_SUBNET:-172.28.0.0/24}

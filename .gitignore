@@ -487,3 +487,6 @@ appsettings.*.json
 .env.Development
 .env.Staging
 .env.Production
+
+# Docker Compose mounted local runtime data (DB files, KEKs, Caddy CA/certs)
+var/

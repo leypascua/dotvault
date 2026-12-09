@@ -41,13 +41,20 @@ Tracks implementation status across milestones and captures recurring technical 
 |---|---|---|
 | Standalone Operator CLI (`src/DotVault.Cli` -> `dotvault.[exe\|dll]`) | `Implemented` | Reuses `DotVault.Cli.Core` (`System.CommandLine` `3.0.1`). Multi-server named profiles (`profile set/list/show/use/remove/test`, `--profile`, `DOTVAULT_PROFILE`, Windows DPAPI `CurrentUser` + narrow-ACL `~/.dotvault/profiles.json`, sub-path endpoint support), `context` (`init`/`list`/`show`/`delete` with confirmation guard), `clients` (`add`/`list`/`remove`), `secrets push` (`secrets.json` & `.env`, `--dry-run`, `--json`, zero plaintext output), and `env apply` (`DV_{CTX}_{ENV}_*` / `DV_{ENV}_*` host provisioning, `--export powershell\|cmd\|sh`, `--delete-source`). Covered by unit + dual-server `WebApplicationFactory<Program>` E2E tests in `tests/DotVault.Cli.Tests`. |
 
+### Milestone 5 — Cross-Platform Master-Key KMS & Self-Contained Docker Compose Stack
+
+| Area | Status | Notes |
+|---|---|---|
+| Cross-Platform Master-Key KMS (`MasterKeyEncodedKeyProvider` + shared `SqliteKekStore`) | `Implemented` | Extracted `SqliteKekStore` shared by `DPAPIEncodedKeyProvider` and `MasterKeyEncodedKeyProvider`; AES-256-GCM KEK row encryption with AAD `master-kek:{kekId}`, mutually exclusive `DOTVAULT_KMS_MASTER_KEY` / `DOTVAULT_KMS_MASTER_KEY_FILE` fail-fast startup validation, parameterized `appsettings.json` (preserving DPAPI default), and cross-platform unit tests. |
+| Container Image & Self-Contained Docker Compose Dev Stack | `Implemented` | Multi-stage `docker/DotVault.Server.Dockerfile` (Node Vite UI -> .NET 10 SDK -> non-root `USER app` runtime) with fail-closed `docker/dotvault-entrypoint.sh` CA bundle merge, `.dockerignore`, `docker-compose.yml` (`var-init` -> SQL Server 2022 + DB init + `database migrate` + pre-seeded `mock-oauth2-server` on `/auth/` + Caddy 2 `tls internal` -> `dotvault-server` in Normal Mode), `.env.example`, and gitignored `./var/` persistence. |
+
 ### Deferred (Future Milestones)
 
 | Feature | Status | Notes |
 |---|---|---|
 | Additional `DotVault.Cli` subcommands (`admin-clients`, single-secret `set`/`get`/`list`/`versions`/`delete`/`recover`/`purge`) | `Deferred` | Server endpoints are ready; can be added into existing command groups without breaking changes. |
 | Per-context `DV_{CONTEXT}_{ENV}_MASTER_KEY` | `Deferred` | Potential client-side / extra encryption layer; excluded from Milestone 1/2. |
-| Non-Windows KMS Adapters | `Deferred` | Linux/container deployments will plug in another `IKeyManagementProvider` via `KeyManagement:Type`. |
+| External Enterprise KMS Adapters (HashiCorp Vault / OpenBao / Azure Key Vault) | `Deferred` | Built-in cross-platform `MasterKeyEncodedKeyProvider` covers Linux/Windows/containers; external HSM/KMS adapters can plug into `IKeyManagementProvider` via `KeyManagement:Type`. |
 
 ---
 
@@ -84,3 +91,7 @@ Tracks implementation status across milestones and captures recurring technical 
 ### 8. Cross-Principal IIS Pre-Onboarding (DevOps DDL Principal vs. IIS AppPool DML Principal)
 - **Challenge:** On IIS, DevOps runs `DotVault.Server prepare` / `install` / `database migrate` under a DDL-privileged Windows/SQL account, while the web host later runs under a dedicated `IIS AppPool` identity with least-privilege DML-only SQL permissions. If `install` wrote `.dotvault-prepared.json`, `.onboarding-token`, or `.keys/keks.db` with a current-user-only NTFS DACL, `IIS AppPool` would hit `Access Denied` on startup or KEK rotation.
 - **Mitigation:** Keep `.dotvault-prepared.json` strictly zero-secret (provider + non-secret prefill defaults only) and write it preserving the DevOps-hardened `DOTVAULT_CONFIG_DIR` inherited NTFS ACLs so `IIS AppPool` can read and delete it. Auto-delete the temporary `.env` containing DDL credentials immediately upon successful `install`, and leave `.onboarding-token`, `.env.{Env}`, and `.keys/keks.db` creation exclusively to the runtime host identity. (See [ADR-013](decisions.md).)
+
+### 9. Docker Linux Bind-Mount UIDs, Non-Root TLS CA Trust, and Fail-Closed SQL Server Init
+- **Challenge:** Running `sqlserver` (UID `10001`), non-root `dotvault-server` (`USER app`, UID `1654`), and `caddy` (creating `/data/caddy` with mode `0700 root:root` to protect `root.key`) against host `./var/` bind mounts causes permission errors if directories aren't pre-chowned or if non-root `dotvault-server` tries to read Caddy's `root.crt` directly from `/data/caddy/...`. Additionally, `DotVault.Server database migrate` intentionally fails closed if the target SQL Server database does not yet exist.
+- **Mitigation:** Run a network-isolated `var-init` (`alpine:3.21`) one-shot container to create `./var/*` directories and `chown` `sqlserver` (`10001:0`) and `dotvault` (`1654:1654`). Keep `/data/caddy` at `0700` (protecting `root.key`) while Caddy's healthcheck atomically exports only the public Root CA cert (`0644`) to `./var/caddy/data/root.crt`; `docker/dotvault-entrypoint.sh` fails closed if `DOTVAULT_EXTRA_CA_CERT` is unreadable, otherwise merges it with system CAs into `/tmp/dotvault-ca-bundle.crt` (`SSL_CERT_FILE`) without requiring root. Run an idempotent `sqlserver-db-init` container (`CREATE DATABASE` if missing) before `dotvault-init` (`database migrate`) so `DatabaseMigrateCommand` remains strictly fail-closed. (See [ADR-015](decisions.md).)
