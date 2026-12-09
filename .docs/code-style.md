@@ -36,6 +36,13 @@ Map `Result` / `Result<T>` uniformly to RFC 7807 `ProblemDetails` (with `errorCo
 - Always propagate `CancellationToken` through async I/O and EF Core calls.
 - Comment *why* for non-obvious invariants (e.g., AAD binding, IPv4-mapped IPv6 normalization), never *what* obvious lines do.
 
+## Security Checklist (Non-Negotiable)
+- **No sensitive leakage:** Never log, trace, or include in exception or `ProblemDetails` messages any decrypted secret values, DEKs, KEKs, DPAPI blobs, JWT tokens, connection strings, or whole configuration objects.
+- **Zero key material:** Clear plaintext key buffers via `CryptographicOperations.ZeroMemory` in `finally` blocks immediately after wrap/unwrap/encrypt/decrypt operations.
+- **No plaintext write echoes:** Never echo plaintext secret values in write/push API responses.
+- **Fail closed everywhere:** Never weaken JWT signature/issuer/audience/lifetime checks, bypass TLS certificate validation, trust unconfigured proxy headers (`X-Forwarded-*`), bypass auth/IP checks before cache reads, or delete expired KEKs.
+- **Local secrets isolation:** Never read or modify local `.env`, `.env.*`, `appsettings.*.json`, or `.keys/keks.db` files unless explicitly instructed; never copy local credentials into docs or tests.
+
 ## Testing Strategy
 
 Focus on **high-value logic** and avoid mundane tests that only assert trivial property assignments.

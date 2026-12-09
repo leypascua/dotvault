@@ -48,12 +48,21 @@ Records settled design decisions, their rationale, and their consequences. Add a
 
 ### ADR-006: Manual EF Core Migrations with Dual-Provider Contexts
 - **Context:** Server must support both SQLite and SQL Server without auto-migrating production databases on startup, and EF Core cannot safely share a single `ModelSnapshot` across both providers.
-- **Decision:** No startup `Database.MigrateAsync()`. Provide `SqliteDotVaultDbContext` and `SqlServerDotVaultDbContext` inheriting from `DotVaultDbContext` with separate migration directories; map DI `DotVaultDbContext` to the configured provider context at runtime.
+- **Decision:** No startup `Database.MigrateAsync()` in Normal Mode (note ADR-011's narrow onboarding exception for creating a brand-new, non-existent SQLite `.db` file). Provide `SqliteDotVaultDbContext` and `SqlServerDotVaultDbContext` inheriting from `DotVaultDbContext` with separate migration directories; map DI `DotVaultDbContext` to the configured provider context at runtime.
+  ```powershell
+  # SQLite
+  dotnet ef migrations add <Name> --project src/DotVault.Server --context SqliteDotVaultDbContext --output-dir Data/Persistence/Migrations/Sqlite
+  dotnet ef database update --project src/DotVault.Server --context SqliteDotVaultDbContext
+
+  # SQL Server
+  dotnet ef migrations add <Name> --project src/DotVault.Server --context SqlServerDotVaultDbContext --output-dir Data/Persistence/Migrations/SqlServer
+  dotnet ef database update --project src/DotVault.Server --context SqlServerDotVaultDbContext
+  ```
 - **Consequences:** Operators control schema upgrades explicitly via `dotnet ef database update`; dual-provider migrations stay clean and collision-free.
 
 ### ADR-007: Internal `.env` and Placeholder Expander
 - **Context:** Startup must load `.env` and `.env.{EnvironmentName}` and expand `${VAR}` / `${VAR:-default}` across configuration values without adding unnecessary OSS packages.
-- **Decision:** Implement minimal, unit-tested `DotEnvLoader` and `PlaceholderExpander` directly in `DotVault.Server`.
+- **Decision:** Implement minimal, unit-tested `DotEnvLoader` and `PlaceholderExpander` directly in `DotVault.Server`. Configuration precedence (low to high) is a contract: `appsettings.json` < `appsettings.{Environment}.json` < `.env` < `.env.{Environment}` < process env vars; custom config root is resolved from `DOTVAULT_SERVER_{ENVIRONMENT}_CONFIGURATION`; any unresolved `${VAR}` without a `:-default` fails fast at startup.
 - **Consequences:** Zero external dependency overhead, full control over fail-fast missing-variable diagnostics and precedence rules.
 
 ### ADR-008: Approved OSS Package Baseline

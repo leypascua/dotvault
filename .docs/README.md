@@ -8,10 +8,10 @@ This directory holds the authoritative, git-tracked documentation for DotVault's
 
 | File | Summary |
 |---|---|
-| [domain-ontology.md](domain-ontology.md) | Core entities (`VaultContext`, `ContextClient`, `Secret`, `SecretVersion`), cryptography/KMS glossary, lifecycles, and normalization rules. |
-| [features-and-challenges.md](features-and-challenges.md) | Feature status matrix (current milestone vs deferred) and known technical challenges with mitigations. |
-| [decisions.md](decisions.md) | Architectural Decision Log (ADR-001 through ADR-008) covering DPAPI/SQLite, lazy DEK re-wrapping, versioning, auth, persistence, and OSS packages. |
-| [code-style.md](code-style.md) | CQS/SRP, 20-line method cap, `Result<T>`/`Error` pattern, `DotVaultDbContext` extension methods, and high-value testing standards. |
+| [domain-ontology.md](domain-ontology.md) | Core entities (`VaultContext`, `ContextClient`, `AdminClient`, `Secret`, `SecretVersion`), envelope wire layout, KMS reflection contract, lifecycles, and normalization rules. |
+| [features-and-challenges.md](features-and-challenges.md) | Feature status matrix (current milestones vs deferred) and known technical challenges with mitigations. |
+| [decisions.md](decisions.md) | Architectural Decision Log (`ADR-001`–`ADR-012`) covering DPAPI/SQLite, lazy DEK re-wrapping, migrations CLI, config precedence, auth, onboarding, and approved OSS packages. |
+| [code-style.md](code-style.md) | CQS/SRP, 20-line method cap, `Result<T>`/`Error` pattern, `DotVaultDbContext` extension methods, security checklist, and high-value testing standards. |
 
 ## Maintenance Rules
 

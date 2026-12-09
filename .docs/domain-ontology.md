@@ -28,10 +28,10 @@ VaultContext (e.g., "GreeNova.OpsBackend")
 | **Admin Role** | Configured OAuth JWT role (`Auth:OAuth:AdminRole`, default `dotvault.Admin`) extracted from `RolesClaim` (default `roles`). Grants full management and secret-read access across contexts (OR'd with registered `AdminClient + IP` via `AdminAccessEvaluator`). |
 | **DEK (Data Encryption Key)** | Fresh 256-bit random AES-GCM key generated per `SecretVersion` to encrypt that version's UTF-8 secret value. Stored only in wrapped form (`WrappedDek`) in the main database. |
 | **KEK (Key Encryption Key)** | 256-bit random AES-GCM key managed by `IKeyManagementProvider` to wrap/unwrap DEKs. Valid for wrapping for **90 days** (`KekLifetimeDays`, configurable); retained indefinitely after expiry for unwrapping. |
-| **Envelope Encryption** | Two-tier encryption: `KEK` wraps `DEK`; `DEK` encrypts secret plaintext. Enables key rotation without re-encrypting secret payloads. |
+| **Envelope Encryption** | Two-tier encryption: `KEK` wraps `DEK`; `DEK` encrypts secret plaintext. Enables key rotation without re-encrypting secret payloads. Persisted wire layout is a strict data contract: `[0x01][Nonce:12][Tag:16][Ciphertext:N]`. |
 | **AAD (Associated Authenticated Data)** | Unencrypted authenticated context bound into AES-256-GCM tags to prevent ciphertext transplantation (`v1|{contextId:N}|{normalizedEnv}|{path}|{key}|{version}` for secret payloads; `kek:{kekId}` for wrapped DEKs). |
 | **Lazy DEK Re-wrapping** | On-demand key rotation during secret retrieval: if `SecretVersion.KekId != activeKek.KekId`, unwrap the DEK with the old KEK, re-wrap it with the active KEK, and persist `(WrappedDek, KekId, RewrappedAtUtc)` to DB **before** returning the plaintext secret. |
-| **KMS Adapter (`IKeyManagementProvider`)** | External-boundary interface for KEK lifecycle and wrap/unwrap operations, dynamically loaded via `KeyManagement:Type`. Initial implementation: `DotVault.KeyManagement.DPAPIEncodedKeyProvider` (Windows `DataProtectionScope.LocalMachine` column encryption inside `.keys/keks.db`). |
+| **KMS Adapter (`IKeyManagementProvider`)** | External-boundary interface for KEK lifecycle and wrap/unwrap operations, dynamically loaded via `KeyManagement:Type` using `Type.GetType(...)`. The assembly-qualified type name `DotVault.KeyManagement.DPAPIEncodedKeyProvider,DotVault.Server` is a persisted configuration contract (Windows `DataProtectionScope.LocalMachine` column encryption inside `.keys/keks.db`, auto-provisioned on launch). |
 
 ## Lifecycles & State Transitions
 
