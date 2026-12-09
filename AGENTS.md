@@ -19,10 +19,10 @@ Authoritative, git-tracked documentation lives in **`.docs/`** (note: `specs/**`
 | Project | Target | Status | Role |
 |---|---|---|---|
 | `src/DotVault.Server` | `net10.0` | Implemented (Milestones 1 & 3) | Minimal API host, config bootstrap, EF Core persistence (`Contexts`, `ContextClients`, `AdminClients`, `Secrets`, `SecretVersions`), envelope crypto, DPAPI KMS adapter, dual OAuth/IP auth (`AdminRole` OR `AdminClient + IP`), memory cache, `/api/v1` endpoints, and isolated first-run onboarding pipeline. |
-| `src/DotVault.UI.OnBoarding` | Vite + TS | Implemented (Milestone 3) | Zero-framework Vanilla TypeScript + Bulma CSS (CDN w/ SRI) 5-step first-run onboarding SPA compiled into `src/DotVault.Server/wwwroot/onboarding` on Release builds. |
+| `src/DotVault.UI.OnBoarding` | Vite + TS | Implemented (Milestone 3) | Zero-framework Vanilla TypeScript + Bulma CSS (CDN w/ SRI) 6-step first-run onboarding SPA (including optional first context/clients, live DB/OIDC/JWKS/credential diagnostics, and execution progress) compiled into `src/DotVault.Server/wwwroot/onboarding` on Release builds. |
 | `src/DotVault.Client` | `net472;net8.0` | Implemented (Milestone 2) | Dependency-leaf runtime read SDK (`Infisical.Sdk`-inspired builder, OAuth auto-refresh, `DV_*` & local secrets mode, opt-in cache, zero-dep retry), `.NET Framework` `DotVaultConfigurationBuilder`, and `.NET 8+` `AddDotVault` / `AddDotVaultClient`. |
 | `src/DotVault.Cli` | `net10.0` | Scaffolded (Deferred) | Operator CLI (`context`, `clients`, `secrets push`, `config`). |
-| `tests/DotVault.Server.Tests` | `net10.0` | Active (90 passing) | Unit + `WebApplicationFactory<Program>` integration/E2E suite for `DotVault.Server` (including onboarding, NTFS ACLs, and `AdminClient` auth). |
+| `tests/DotVault.Server.Tests` | `net10.0` | Active (92 passing) | Unit + `WebApplicationFactory<Program>` integration/E2E suite for `DotVault.Server` (including onboarding, diagnostics, NTFS ACLs, and `AdminClient` auth). |
 | `tests/DotVault.Client.Tests` | `net472;net10.0` | Active (61 `net472` + 65 `net10.0` passing) | Unit, native `.NET Framework` `ConfigurationBuilder`, modern `IConfigurationProvider`/DI, and live `DotVault.Server` E2E tests. |
 
 **Invariants — do not break these:**
@@ -40,7 +40,7 @@ Authoritative, git-tracked documentation lives in **`.docs/`** (note: `specs/**`
 
 ## Build, run, test
 
-SDK **10.0.403** (`net10.0`, `net8.0`, `net472`, Windows x64) + Node **v24.20.0** (Release builds automatically compile `src/DotVault.UI.OnBoarding` via MSBuild `BuildOnboardingUi`; pass `-p:SkipOnboardingUiBuild=true` to bypass). Repo-local `nuget.config` pins package restore to `nuget.org`. Baseline verified **2026-12-08**: Release build **0 warnings / 0 errors**, **216 passed / 0 failed / 0 skipped** (`DotVault.Server.Tests` 90, `DotVault.Client.Tests` `net472` 61 + `net10.0` 65). From repository root:
+SDK **10.0.403** (`net10.0`, `net8.0`, `net472`, Windows x64) + Node **v24.20.0** (Release builds automatically compile `src/DotVault.UI.OnBoarding` via MSBuild `BuildOnboardingUi`; pass `-p:SkipOnboardingUiBuild=true` to bypass). Repo-local `nuget.config` pins package restore to `nuget.org`. Baseline verified **2026-12-09**: Release build **0 warnings / 0 errors**, **218 passed / 0 failed / 0 skipped** (`DotVault.Server.Tests` 92, `DotVault.Client.Tests` `net472` 61 + `net10.0` 65). From repository root:
 
 ```powershell
 dotnet build DotVault.slnx -c Release

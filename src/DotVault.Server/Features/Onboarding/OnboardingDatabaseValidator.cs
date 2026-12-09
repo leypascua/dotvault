@@ -1,6 +1,7 @@
 using System.Data.Common;
 using DotVault.Server.Common;
 using DotVault.Server.Data.Persistence;
+using Microsoft.Data.SqlClient;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 
@@ -44,7 +45,7 @@ public static class OnboardingDatabaseValidator
         if (providerResult.Value == "Sqlite")
             return await TestSqliteAsync(request.ConnectionString, ct);
 
-        return await TestExistingContextAsync(providerResult.Value, request.ConnectionString, ct);
+        return await TestExistingContextAsync(providerResult.Value, request.ConnectionString, isRelativeSqlite: false, ct);
     }
 
     public static async Task<Result> InitializeNewSqliteAsync(string connectionString, CancellationToken ct)
@@ -53,10 +54,10 @@ public static class OnboardingDatabaseValidator
         if (pathResult.IsFailure)
             return pathResult.Error;
 
-        if (File.Exists(pathResult.Value))
+        if (File.Exists(pathResult.Value.FullPath))
             return Error.Validation("DatabaseMigrationsPending", "SQLite database file already exists with pending migrations.");
 
-        var parentDir = Path.GetDirectoryName(pathResult.Value);
+        var parentDir = Path.GetDirectoryName(pathResult.Value.FullPath);
         if (!string.IsNullOrWhiteSpace(parentDir))
             Directory.CreateDirectory(parentDir);
 
@@ -69,7 +70,7 @@ public static class OnboardingDatabaseValidator
         return Result.Success();
     }
 
-    public static Result<string> ResolvePersistentSqlitePath(string? connectionString)
+    public static Result<SqlitePathInfo> ResolvePersistentSqlitePath(string? connectionString)
     {
         if (string.IsNullOrWhiteSpace(connectionString))
             return Error.Validation("InvalidConnectionString", "Database connection string is required.");
@@ -85,7 +86,7 @@ public static class OnboardingDatabaseValidator
                 return Error.Validation("InvalidConnectionString", "SQLite Data Source must be a persistent file path (not :memory:).");
             }
 
-            return Result.Success(Path.GetFullPath(dataSource));
+            return Result.Success(new SqlitePathInfo(Path.GetFullPath(dataSource), !Path.IsPathFullyQualified(dataSource)));
         }
         catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
         {
@@ -108,17 +109,22 @@ public static class OnboardingDatabaseValidator
         if (pathResult.IsFailure)
             return pathResult.Error;
 
-        if (!File.Exists(pathResult.Value))
+        if (!File.Exists(pathResult.Value.FullPath))
             return ProbeNewSqliteFile(pathResult.Value, connectionString!.Trim());
 
-        return await TestExistingContextAsync("Sqlite", connectionString, ct);
+        return await TestExistingContextAsync("Sqlite", connectionString, pathResult.Value.IsRelative, ct);
     }
 
-    private static Result<TestDatabaseResponse> ProbeNewSqliteFile(string fullPath, string connectionString)
+    private static Result<TestDatabaseResponse> ProbeNewSqliteFile(SqlitePathInfo pathInfo, string connectionString)
     {
-        var writable = ValidateTargetDirectoryWritable(fullPath);
+        var writable = ValidateTargetDirectoryWritable(pathInfo.FullPath);
         if (writable.IsFailure)
-            return writable.Error;
+            return BuildFailedProbe(new OnboardingDiagnostic(
+                DiagnosticSeverity.Error,
+                writable.Error.Code,
+                "SQLite directory is not writable",
+                writable.Error.Message,
+                "Grant write permissions to the DotVault process / IIS AppPool identity on the target folder, or choose a writable directory."));
 
         var ctxResult = CreateProviderContext("Sqlite", connectionString);
         if (ctxResult.IsFailure)
@@ -126,20 +132,34 @@ public static class OnboardingDatabaseValidator
 
         using var db = ctxResult.Value;
         var allMigrations = db.Database.GetMigrations().ToList();
-        return new TestDatabaseResponse(
-            CanConnect: false,
-            SchemaReady: false,
-            WillCreateOnInitialize: true,
-            AppliedMigrationsCount: 0,
-            PendingMigrations: allMigrations,
-            ExistingAdminClientCount: 0,
-            MigrationCommandHint: null);
+        var diagnostics = BuildNewSqliteDiagnostics(pathInfo, allMigrations.Count);
+        return new TestDatabaseResponse(false, false, true, 0, allMigrations, 0, 0, null, diagnostics);
+    }
+
+    private static List<OnboardingDiagnostic> BuildNewSqliteDiagnostics(SqlitePathInfo pathInfo, int migrationCount)
+    {
+        var diagnostics = new List<OnboardingDiagnostic>
+        {
+            new(DiagnosticSeverity.Success, "SqliteDirectoryWritable", "Target directory is writable",
+                $"Verified write access for '{pathInfo.FullPath}' without creating the file yet."),
+            new(DiagnosticSeverity.Info, "SqliteWillInitialize", "New SQLite database will be created",
+                $"The file does not exist yet. DotVault will create it and apply all {migrationCount} schema migration(s) during Step 6 initialization.")
+        };
+
+        if (pathInfo.IsRelative)
+        {
+            diagnostics.Add(new OnboardingDiagnostic(
+                DiagnosticSeverity.Warning, "SqliteRelativePath", "Relative SQLite path detected",
+                $"Resolved to '{pathInfo.FullPath}' relative to the current working directory.",
+                "Use an absolute file path in Data Source so service/IIS restarts do not point to a different directory."));
+        }
+
+        return diagnostics;
     }
 
     private static Result ValidateTargetDirectoryWritable(string fullPath)
     {
-        var dir = Path.GetDirectoryName(fullPath);
-        var existingDir = FindNearestExistingDirectory(dir);
+        var existingDir = FindNearestExistingDirectory(Path.GetDirectoryName(fullPath));
         if (existingDir is null)
             return Error.Validation("DatabasePathInvalid", "Target SQLite directory root does not exist.");
 
@@ -162,7 +182,6 @@ public static class OnboardingDatabaseValidator
         {
             if (Directory.Exists(current))
                 return current;
-
             current = Path.GetDirectoryName(current);
         }
 
@@ -172,6 +191,7 @@ public static class OnboardingDatabaseValidator
     private static async Task<Result<TestDatabaseResponse>> TestExistingContextAsync(
         string provider,
         string? connectionString,
+        bool isRelativeSqlite,
         CancellationToken ct)
     {
         var contextResult = CreateContext(provider, connectionString);
@@ -182,7 +202,7 @@ public static class OnboardingDatabaseValidator
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
         cts.CancelAfter(DatabaseProbeTimeout);
 
-        return await ProbeDatabaseAsync(db, provider, cts.Token);
+        return await ProbeDatabaseAsync(db, provider, isRelativeSqlite, cts.Token);
     }
 
     private static Result<DotVaultDbContext> CreateProviderContext(string provider, string connectionString)
@@ -207,26 +227,156 @@ public static class OnboardingDatabaseValidator
     private static async Task<Result<TestDatabaseResponse>> ProbeDatabaseAsync(
         DotVaultDbContext db,
         string provider,
+        bool isRelativeSqlite,
         CancellationToken ct)
     {
         try
         {
-            if (!await db.Database.CanConnectAsync(ct))
-                return Error.Validation("DatabaseConnectionFailed", "Could not connect to the configured database.");
+            await db.Database.OpenConnectionAsync(ct);
+            await db.Database.CloseConnectionAsync();
 
             var applied = (await db.Database.GetAppliedMigrationsAsync(ct)).ToList();
             var pending = (await db.Database.GetPendingMigrationsAsync(ct)).ToList();
             var schemaReady = pending.Count == 0;
             var adminCount = schemaReady ? await db.CountAdminClientsAsync(ct) : 0;
+            var contextCount = schemaReady ? await db.CountContextsAsync(ct) : 0;
             var hint = schemaReady ? null : FormatMigrationHint(provider);
+            var diagnostics = BuildExistingDbDiagnostics(provider, applied.Count, pending.Count, adminCount, contextCount, hint, isRelativeSqlite);
 
-            return new TestDatabaseResponse(true, schemaReady, false, applied.Count, pending, adminCount, hint);
+            return new TestDatabaseResponse(true, schemaReady, false, applied.Count, pending, adminCount, contextCount, hint, diagnostics);
         }
         catch (Exception ex) when (ex is DbException or OperationCanceledException or InvalidOperationException)
         {
-            return Error.Validation(
-                "DatabaseConnectionFailed",
-                "Failed to connect to or inspect the configured database. Verify server reachability, credentials, and permissions.");
+            return BuildFailedProbe(ClassifyDatabaseException(ex, provider));
         }
     }
+
+    private static List<OnboardingDiagnostic> BuildExistingDbDiagnostics(
+        string provider,
+        int appliedCount,
+        int pendingCount,
+        int adminCount,
+        int contextCount,
+        string? hint,
+        bool isRelativeSqlite)
+    {
+        var list = new List<OnboardingDiagnostic>
+        {
+            new(DiagnosticSeverity.Success, "DatabaseConnected", "Database connection succeeded",
+                $"Successfully connected to {provider}.")
+        };
+
+        if (pendingCount == 0)
+        {
+            list.Add(new OnboardingDiagnostic(
+                DiagnosticSeverity.Success, "DatabaseSchemaReady", "Schema is up to date",
+                $"All {appliedCount} EF Core migration(s) are applied."));
+            AddExistingDataInfo(list, adminCount, contextCount);
+        }
+        else
+        {
+            list.Add(new OnboardingDiagnostic(
+                DiagnosticSeverity.Warning, "DatabaseMigrationsPending", $"{pendingCount} migration(s) pending",
+                "Existing databases are never auto-migrated by DotVault.",
+                $"Apply pending migrations via CLI and click Test again: {hint}"));
+        }
+
+        if (isRelativeSqlite)
+        {
+            list.Add(new OnboardingDiagnostic(
+                DiagnosticSeverity.Warning, "SqliteRelativePath", "Relative SQLite path detected",
+                "The Data Source uses a relative path.",
+                "Switch to an absolute path so restarts under IIS or a Windows Service always open the same file."));
+        }
+
+        return list;
+    }
+
+    private static void AddExistingDataInfo(List<OnboardingDiagnostic> list, int adminCount, int contextCount)
+    {
+        if (adminCount == 0 && contextCount == 0)
+            return;
+
+        list.Add(new OnboardingDiagnostic(
+            DiagnosticSeverity.Info, "ExistingDataDetected", "Existing DotVault data found",
+            $"Database already contains {adminCount} admin client(s) and {contextCount} context(s). Onboarding will upsert your entries without removing existing data."));
+    }
+
+    private static OnboardingDiagnostic ClassifyDatabaseException(Exception ex, string provider)
+    {
+        if (ex is OperationCanceledException)
+        {
+            return new OnboardingDiagnostic(
+                DiagnosticSeverity.Error, "DatabaseTimeout", "Database connection timed out",
+                $"Could not connect to {provider} within {(int)DatabaseProbeTimeout.TotalSeconds} seconds.",
+                "Verify the server hostname/port, network reachability, and firewall rules.");
+        }
+
+        if (ex is SqlException sqlEx)
+            return ClassifySqlServerException(sqlEx);
+
+        if (ex is SqliteException sqliteEx)
+            return ClassifySqliteException(sqliteEx);
+
+        return new OnboardingDiagnostic(
+            DiagnosticSeverity.Error, "DatabaseConnectionFailed", "Database connection failed",
+            $"Could not connect to or inspect the configured {provider} database.",
+            "Verify the connection string, server reachability, credentials, and permissions.");
+    }
+
+    private static OnboardingDiagnostic ClassifySqlServerException(SqlException ex)
+    {
+        if (ex.Number is -2146893019 || ex.Message.Contains("certificate", StringComparison.OrdinalIgnoreCase))
+            return SqlError("SqlTlsCertificateError", "SQL Server TLS certificate not trusted",
+                "The TLS handshake with SQL Server failed certificate validation.",
+                "Install a trusted TLS certificate on SQL Server, or add 'TrustServerCertificate=True' for local/internal setups.");
+
+        return ex.Number switch
+        {
+            18456 or 18452 => SqlError("SqlLoginFailed", "SQL Server authentication failed",
+                "SQL Server rejected the configured credentials or Windows identity.",
+                "Verify User ID / Password, or grant login access to the IIS AppPool / service account for Integrated Security."),
+            4060 => SqlError("SqlDatabaseNotFound", "SQL Server database not found or inaccessible",
+                "The target database does not exist or the login lacks permission.",
+                "Create the database in SQL Server, grant read-write access, and apply EF Core migrations first."),
+            -2 => SqlError("SqlTimeout", "SQL Server connection timed out",
+                "The SQL Server host did not respond before the timeout elapsed.",
+                "Verify SQL Server is running, TCP/IP is enabled, and port 1433 (or custom port) is open."),
+            _ => SqlError("SqlConnectionFailed", "Could not connect to SQL Server",
+                $"SQL Server connection failed (error code {ex.Number}).",
+                "Verify server name, instance/port, TCP/IP protocol, firewall rules, and credentials.")
+        };
+    }
+
+    private static OnboardingDiagnostic SqlError(string code, string title, string detail, string remediation) =>
+        new(DiagnosticSeverity.Error, code, title, detail, remediation);
+
+    private static OnboardingDiagnostic ClassifySqliteException(SqliteException ex) => ex.SqliteErrorCode switch
+    {
+        14 => new(
+            DiagnosticSeverity.Error, "SqliteCannotOpen", "Unable to open SQLite file",
+            "SQLite could not open the database file at the configured path.",
+            "Verify the directory exists and the DotVault process identity has read/write permission."),
+        8 => new(
+            DiagnosticSeverity.Error, "SqliteReadOnly", "SQLite database is read-only",
+            "The SQLite database file or directory does not permit write operations.",
+            "Grant Modify/Write NTFS permissions on both the .db file and its parent directory (needed for WAL/journal files)."),
+        26 => new(
+            DiagnosticSeverity.Error, "SqliteNotADatabase", "File is not a valid SQLite database",
+            "The existing file at Data Source could not be read as a SQLite database.",
+            "Point Data Source to a valid DotVault SQLite database or a new .db file path."),
+        5 => new(
+            DiagnosticSeverity.Error, "SqliteBusy", "SQLite database is locked",
+            "Another process currently holds an exclusive lock on this SQLite file.",
+            "Stop any other DotVault or database tool locking the file, then click Test again."),
+        _ => new(
+            DiagnosticSeverity.Error, "SqliteConnectionFailed", "SQLite probe failed",
+            $"SQLite returned error code {ex.SqliteErrorCode}.",
+            "Verify the Data Source file path and folder permissions.")
+    };
+
+    private static TestDatabaseResponse BuildFailedProbe(OnboardingDiagnostic errorDiagnostic) =>
+        new(false, false, false, 0, [], 0, 0, null, [errorDiagnostic]);
+
+    public sealed record SqlitePathInfo(string FullPath, bool IsRelative);
 }

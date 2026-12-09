@@ -2,6 +2,27 @@ using System.Text.Json.Serialization;
 
 namespace DotVault.Server.Features.Onboarding;
 
+public static class DiagnosticSeverity
+{
+    public const string Success = "success";
+    public const string Info = "info";
+    public const string Warning = "warning";
+    public const string Error = "error";
+}
+
+public sealed record OnboardingDiagnostic(
+    string Severity,
+    string Code,
+    string Title,
+    string Detail,
+    string? Remediation = null);
+
+public sealed record OnboardingExecutionStep(
+    string Key,
+    string Title,
+    string Status,
+    string Detail);
+
 public sealed record OnboardingDefaultsDto(
     string DatabaseProvider,
     string DefaultSqliteConnectionString,
@@ -30,15 +51,43 @@ public sealed record TestDatabaseResponse(
     int AppliedMigrationsCount,
     IReadOnlyList<string> PendingMigrations,
     int ExistingAdminClientCount,
-    string? MigrationCommandHint);
+    int ExistingContextCount,
+    string? MigrationCommandHint,
+    IReadOnlyList<OnboardingDiagnostic> Diagnostics);
 
-public sealed record TestOAuthRequest(string MetadataAddress, bool RequireHttpsMetadata = true);
+public sealed record TestOAuthRequest(
+    string MetadataAddress,
+    bool RequireHttpsMetadata = true,
+    string? ExpectedIssuer = null);
 
 public sealed record TestOAuthResponse(
     bool Reachable,
+    bool JwksReachable,
+    int SigningKeyCount,
     string Issuer,
     string JwksUri,
-    string? TokenEndpoint);
+    string? TokenEndpoint,
+    IReadOnlyList<OnboardingDiagnostic> Diagnostics);
+
+public sealed record TestClientCredentialsRequest(
+    OnboardingOAuthInput OAuth,
+    string ClientId,
+    string ClientSecret,
+    string AllowedIpRanges,
+    string TargetRole = "Admin",
+    string? TokenEndpoint = null,
+    string? Scope = null);
+
+public sealed record TestClientCredentialsResponse(
+    bool OverallPassed,
+    bool TokenAcquired,
+    bool SignatureValid,
+    bool AudienceValid,
+    bool ClientIdMatched,
+    bool IpAllowedForCaller,
+    bool HasAdminRole,
+    string? ResolvedClientId,
+    IReadOnlyList<OnboardingDiagnostic> Diagnostics);
 
 public sealed record OnboardingDatabaseInput(string Provider, string ConnectionString);
 
@@ -56,6 +105,15 @@ public sealed record OnboardingAdminClientInput(
     string AllowedIpRanges,
     string? Description = null);
 
+public sealed record OnboardingContextClientInput(
+    string ClientId,
+    string AllowedIpRanges);
+
+public sealed record OnboardingContextInput(
+    string Name,
+    string? Description = null,
+    IReadOnlyList<OnboardingContextClientInput>? Clients = null);
+
 public sealed record OnboardingForwardedHeadersInput(
     bool Enabled = false,
     IReadOnlyList<string>? KnownProxies = null,
@@ -71,11 +129,15 @@ public sealed record CompleteOnboardingRequest(
     OnboardingDatabaseInput Database,
     OnboardingOAuthInput OAuth,
     OnboardingAdminClientInput AdminClient,
-    OnboardingAdvancedInput? Advanced = null);
+    OnboardingAdvancedInput? Advanced = null,
+    OnboardingContextInput? InitialContext = null);
 
 public sealed record CompleteOnboardingResponse(
     bool Initialized,
     string EnvironmentName,
     string EnvFilePath,
     string AdminClientId,
-    bool Restarting);
+    bool Restarting,
+    string? InitialContextName = null,
+    int InitialContextClientCount = 0,
+    IReadOnlyList<OnboardingExecutionStep>? ExecutedSteps = null);

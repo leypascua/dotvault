@@ -1,3 +1,20 @@
+export type DiagnosticSeverity = 'success' | 'info' | 'warning' | 'error';
+
+export interface OnboardingDiagnostic {
+  severity: DiagnosticSeverity;
+  code: string;
+  title: string;
+  detail: string;
+  remediation: string | null;
+}
+
+export interface OnboardingExecutionStep {
+  key: string;
+  title: string;
+  status: 'pending' | 'running' | DiagnosticSeverity;
+  detail: string;
+}
+
 export interface OnboardingDefaults {
   databaseProvider: string;
   defaultSqliteConnectionString: string;
@@ -31,19 +48,68 @@ export interface TestDatabaseResponse {
   appliedMigrationsCount: number;
   pendingMigrations: string[];
   existingAdminClientCount: number;
+  existingContextCount: number;
   migrationCommandHint: string | null;
+  diagnostics: OnboardingDiagnostic[];
 }
 
 export interface TestOAuthRequest {
   metadataAddress: string;
   requireHttpsMetadata: boolean;
+  expectedIssuer?: string | null;
 }
 
 export interface TestOAuthResponse {
   reachable: boolean;
+  jwksReachable: boolean;
+  signingKeyCount: number;
   issuer: string;
   jwksUri: string;
   tokenEndpoint: string | null;
+  diagnostics: OnboardingDiagnostic[];
+}
+
+export interface OnboardingOAuthPayload {
+  metadataAddress: string;
+  issuer: string;
+  audience: string;
+  rolesClaim: string;
+  adminRole: string;
+  clientIdClaim: string;
+  requireHttpsMetadata: boolean;
+}
+
+export interface TestClientCredentialsRequest {
+  oauth: OnboardingOAuthPayload;
+  clientId: string;
+  clientSecret: string;
+  allowedIpRanges: string;
+  targetRole: 'Admin' | 'ContextClient';
+  tokenEndpoint: string | null;
+  scope: string | null;
+}
+
+export interface TestClientCredentialsResponse {
+  overallPassed: boolean;
+  tokenAcquired: boolean;
+  signatureValid: boolean;
+  audienceValid: boolean;
+  clientIdMatched: boolean;
+  ipAllowedForCaller: boolean;
+  hasAdminRole: boolean;
+  resolvedClientId: string | null;
+  diagnostics: OnboardingDiagnostic[];
+}
+
+export interface OnboardingContextClientInput {
+  clientId: string;
+  allowedIpRanges: string;
+}
+
+export interface OnboardingContextInput {
+  name: string;
+  description: string | null;
+  clients: OnboardingContextClientInput[];
 }
 
 export interface CompleteOnboardingRequest {
@@ -51,15 +117,7 @@ export interface CompleteOnboardingRequest {
     provider: string;
     connectionString: string;
   };
-  oauth: {
-    metadataAddress: string;
-    issuer: string;
-    audience: string;
-    rolesClaim: string;
-    adminRole: string;
-    clientIdClaim: string;
-    requireHttpsMetadata: boolean;
-  };
+  oauth: OnboardingOAuthPayload;
   adminClient: {
     clientId: string;
     allowedIpRanges: string;
@@ -75,6 +133,7 @@ export interface CompleteOnboardingRequest {
       knownNetworks: string[];
     };
   };
+  initialContext: OnboardingContextInput | null;
 }
 
 export interface CompleteOnboardingResponse {
@@ -83,6 +142,9 @@ export interface CompleteOnboardingResponse {
   envFilePath: string;
   adminClientId: string;
   restarting: boolean;
+  initialContextName: string | null;
+  initialContextClientCount: number;
+  executedSteps: OnboardingExecutionStep[] | null;
 }
 
 export interface ApiErrorPayload {

@@ -81,7 +81,7 @@ public static class ClientHandlers
     public static ContextClientDto ToDto(ContextClient c) =>
         new(c.Id, c.OAuthClientId, c.AllowedIpRanges, c.CreatedAtUtc, c.UpdatedAtUtc);
 
-    private static Result<string> ValidateClientId(string? rawClientId)
+    public static Result<string> ValidateClientId(string? rawClientId)
     {
         var trimmed = rawClientId?.Trim();
         if (string.IsNullOrEmpty(trimmed) || trimmed.Length > MaxClientIdLength)

@@ -10,6 +10,36 @@ public static class DotVaultDbContextCommands
     public static void AddContext(this DotVaultDbContext db, VaultContext context) =>
         db.Contexts.Add(context);
 
+    public static async Task<VaultContext> UpsertContextAsync(
+        this DotVaultDbContext db,
+        string name,
+        string normalizedName,
+        string? description,
+        DateTimeOffset now,
+        CancellationToken ct = default)
+    {
+        var existing = await db.FindContextForUpdateAsync(normalizedName, ct);
+        if (existing is not null)
+        {
+            if (!string.IsNullOrWhiteSpace(description))
+                existing.Description = description;
+            existing.UpdatedAtUtc = now;
+            return existing;
+        }
+
+        var created = new VaultContext
+        {
+            Id = Guid.NewGuid(),
+            Name = name,
+            NormalizedName = normalizedName,
+            Description = string.IsNullOrWhiteSpace(description) ? null : description,
+            CreatedAtUtc = now,
+            UpdatedAtUtc = now
+        };
+        db.Contexts.Add(created);
+        return created;
+    }
+
     public static Task<VaultContext?> FindContextForUpdateAsync(
         this DotVaultDbContext db,
         string normalizedName,

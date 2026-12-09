@@ -1,5 +1,5 @@
 import { OnboardingApiClient, OnboardingApiError } from '../api';
-import { clear, createCopyBox, createField, createNotice, el } from '../dom';
+import { clear, createCopyBox, createField, el, renderDiagnostics } from '../dom';
 import type { WizardState } from '../state';
 import type { TestDatabaseResponse } from '../types';
 
@@ -15,7 +15,7 @@ export function renderDatabaseStep(
     el(
       'p',
       'mb-4',
-      'Configure SQLite or SQL Server. DotVault never auto-migrates databases—ensure EF Core migrations are applied before proceeding.'
+      'Configure SQLite or SQL Server. A brand-new SQLite file is created and migrated automatically on initialization; existing databases and SQL Server require pre-applied EF Core migrations.'
     )
   );
 
@@ -40,14 +40,14 @@ export function renderDatabaseStep(
   connInput.placeholder = state.dbProvider === 'Sqlite' ? defaultSqliteConn : sqlServerPlaceholder;
 
   const resultArea = el('div', 'mt-4');
-  const testBtn = el('button', 'button is-info is-light', 'Test Connection & Verify Migrations');
+  const testBtn = el('button', 'button is-info is-light', 'Test Connection & Verify Schema');
   testBtn.type = 'button';
 
   const backBtn = el('button', 'button is-light', 'Back');
   backBtn.type = 'button';
   backBtn.addEventListener('click', onBack);
 
-  const nextBtn = el('button', 'button is-primary', 'Next: OAuth Server');
+  const nextBtn = el('button', 'button is-primary', 'Next: OAuth / OIDC');
   nextBtn.type = 'button';
   nextBtn.disabled = !state.dbVerified;
   nextBtn.addEventListener('click', onNext);
@@ -105,7 +105,15 @@ export function renderDatabaseStep(
       state.dbVerified = false;
       nextBtn.disabled = true;
       const msg = err instanceof OnboardingApiError ? err.payload.detail : 'Database connection check failed.';
-      resultArea.appendChild(createNotice('is-danger', msg));
+      renderDiagnostics(resultArea, [
+        {
+          severity: 'error',
+          code: 'DatabaseInputInvalid',
+          title: 'Invalid database configuration',
+          detail: msg,
+          remediation: 'Check the provider selection and connection string syntax, then click Test again.',
+        },
+      ]);
     } finally {
       testBtn.classList.remove('is-loading');
       testBtn.disabled = false;
@@ -125,46 +133,21 @@ export function renderDatabaseStep(
 }
 
 function renderDbProbeResult(container: HTMLElement, res: TestDatabaseResponse): void {
-  clear(container);
-  if (res.canConnect && res.schemaReady) {
-    const existingNote =
-      res.existingAdminClientCount > 0
-        ? ` (${res.existingAdminClientCount} existing admin client(s) found.)`
-        : '';
-    container.appendChild(
-      createNotice(
-        'is-success',
-        `Database reachable and schema up-to-date (${res.appliedMigrationsCount} migration(s) applied).${existingNote}`
-      )
-    );
-    return;
-  }
+  renderDiagnostics(container, res.diagnostics ?? []);
 
-  if (res.willCreateOnInitialize) {
-    container.appendChild(
-      createNotice(
-        'is-info',
-        `SQLite database file does not exist yet at this path. It will be created and initialized with all ${res.pendingMigrations.length} schema migration(s) when you click Initialize DotVault in Step 5.`
-      )
-    );
-    return;
-  }
-
-  const box = el('div', 'notification is-warning is-light');
-  const headline = `Connected, but ${res.pendingMigrations.length} EF Core migration(s) are pending.`;
-  box.appendChild(el('p', 'has-text-weight-semibold mb-2', headline));
-
-  if (res.pendingMigrations.length > 0) {
+  if (!res.willCreateOnInitialize && res.pendingMigrations.length > 0) {
+    const box = el('div', 'notification is-warning is-light mt-3');
+    box.appendChild(el('p', 'has-text-weight-semibold is-size-7 mb-2', 'Pending EF Core Migrations:'));
     const list = el('ul', 'mb-3');
     for (const mig of res.pendingMigrations) {
       list.appendChild(el('li', 'is-size-7 dv-mono', `• ${mig}`));
     }
     box.appendChild(list);
-  }
 
-  if (res.migrationCommandHint) {
-    box.appendChild(el('p', 'is-size-7 mb-1', 'Run migrations via CLI, then click Test again:'));
-    box.appendChild(createCopyBox(res.migrationCommandHint));
+    if (res.migrationCommandHint) {
+      box.appendChild(el('p', 'is-size-7 mb-1', 'Apply migrations via CLI, then click Test again:'));
+      box.appendChild(createCopyBox(res.migrationCommandHint));
+    }
+    container.appendChild(box);
   }
-  container.appendChild(box);
 }

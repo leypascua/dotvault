@@ -1,26 +1,190 @@
 import { OnboardingApiClient, OnboardingApiError } from '../api';
-import { clear, createNotice, el } from '../dom';
-import { maskConnectionString, toCompleteRequest, type WizardState } from '../state';
-import type { CompleteOnboardingResponse } from '../types';
+import {
+  clear,
+  createCopySnippetBox,
+  createNotice,
+  el,
+  renderDiagnostics,
+  renderExecutionSteps,
+} from '../dom';
+import {
+  buildQuickStartSnippet,
+  maskConnectionString,
+  toCompleteRequest,
+  type WizardState,
+} from '../state';
+import type { CompleteOnboardingResponse, OnboardingDiagnostic, OnboardingExecutionStep } from '../types';
 
 export function renderReviewStep(
   root: HTMLElement,
   state: WizardState,
   api: OnboardingApiClient,
-  onBack: () => void
+  onBack: () => void,
+  onGoToStep: (step: number) => void
 ): void {
   root.append(
-    el('h2', 'title is-4', '5. Review & Initialize'),
+    el('h2', 'title is-4', '6. Review & Initialize'),
     el(
       'p',
       'mb-4',
-      'Confirm your settings. Initializing will seed the first administrator client, write a restricted .env file, delete the setup token, and stop this process so it restarts in Normal Mode.'
+      'Review pre-flight readiness checks and configuration before initializing DotVault.'
     )
   );
 
+  root.appendChild(buildPreflightChecklist(state, onGoToStep));
+  root.appendChild(buildSummaryGrid(state));
+
+  const progressArea = el('div', 'mt-4');
+  const feedback = el('div', 'mt-3');
+
+  const backBtn = el('button', 'button is-light', 'Back');
+  backBtn.type = 'button';
+  backBtn.addEventListener('click', onBack);
+
+  const initBtn = el('button', 'button is-success', 'Initialize DotVault');
+  initBtn.type = 'button';
+
+  const actions = el('div', 'dv-actions');
+  actions.append(backBtn, initBtn);
+  root.append(progressArea, feedback, actions);
+
+  initBtn.addEventListener('click', async () => {
+    clear(feedback);
+    initBtn.classList.add('is-loading');
+    initBtn.disabled = true;
+    backBtn.disabled = true;
+
+    const liveSteps: OnboardingExecutionStep[] = [
+      { key: 'validate', title: 'Validate configuration & inputs', status: 'running', detail: 'Checking database, OAuth, admin client, and context inputs...' },
+      { key: 'prepare-db', title: 'Prepare database & schema', status: 'pending', detail: 'Pending...' },
+      { key: 'seed-db', title: 'Seed administrator, context & clients', status: 'pending', detail: 'Pending...' },
+      { key: 'write-env', title: 'Write restricted .env & lock onboarding', status: 'pending', detail: 'Pending...' },
+      { key: 'restart', title: 'Restart DotVault.Server in Normal Mode', status: 'pending', detail: 'Pending...' },
+    ];
+    renderExecutionSteps(progressArea, liveSteps);
+
+    try {
+      const response = await api.complete(toCompleteRequest(state));
+      api.clearSetupToken();
+      renderRestartProgress(root, state, response, api);
+    } catch (err) {
+      const payload = err instanceof OnboardingApiError ? err.payload : null;
+      const detail = payload?.detail || 'Initialization failed.';
+      markFailedStep(liveSteps, payload?.errorCode, detail);
+      renderExecutionSteps(progressArea, liveSteps);
+      renderDiagnostics(feedback, [
+        {
+          severity: 'error',
+          code: payload?.errorCode || 'InitializationFailed',
+          title: 'Initialization did not complete',
+          detail,
+          remediation: remediationForCompletionError(payload?.errorCode),
+        },
+      ]);
+      initBtn.classList.remove('is-loading');
+      initBtn.disabled = false;
+      backBtn.disabled = false;
+    }
+  });
+}
+
+function buildPreflightChecklist(state: WizardState, onGoToStep: (step: number) => void): HTMLElement {
+  const wrap = el('div', 'mb-4');
+  wrap.appendChild(el('h3', 'title is-6 mb-2', 'Pre-Flight Readiness'));
+  const list = el('div', 'dv-diag-list');
+
+  const items: Array<{ tone: 'is-success' | 'is-warning' | 'is-info'; text: string; step?: number }> = [];
+
+  if (state.dbTestResult?.schemaReady) {
+    items.push({ tone: 'is-success', text: `✓ Database connected & schema ready (${state.dbTestResult.appliedMigrationsCount} migrations).` });
+  } else if (state.dbTestResult?.willCreateOnInitialize) {
+    items.push({ tone: 'is-info', text: `ℹ New SQLite file will be created and migrated (${state.dbTestResult.pendingMigrations.length} migrations).` });
+  } else {
+    items.push({ tone: 'is-warning', text: '⚠ Database has not been verified yet.', step: 1 });
+  }
+
+  if (state.oauthTestResult?.reachable && state.oauthTestResult.jwksReachable) {
+    items.push({
+      tone: 'is-success',
+      text: `✓ OIDC discovery & JWKS verified (${state.oauthTestResult.signingKeyCount} signing key(s)).`,
+    });
+  } else {
+    items.push({
+      tone: 'is-warning',
+      text: '⚠ OIDC discovery / JWKS has not been verified yet — recommended to test before initializing.',
+      step: 2,
+    });
+  }
+
+  if (state.adminCredTestResult?.overallPassed) {
+    items.push({ tone: 'is-success', text: `✓ Admin client "${state.adminClientId}" live credentials & JWT claims verified.` });
+  } else if (state.adminCredTestResult) {
+    items.push({
+      tone: 'is-warning',
+      text: `⚠ Admin client "${state.adminClientId}" credential test reported issues — review Step 4 diagnostics.`,
+      step: 3,
+    });
+  } else {
+    items.push({
+      tone: 'is-info',
+      text: `ℹ Admin client "${state.adminClientId}" configured (live credential test skipped).`,
+      step: 3,
+    });
+  }
+
+  if (state.includeInitialContext && state.initialContextName.trim()) {
+    const activeClients = state.initialContextClients.filter((c) => c.clientId.trim().length > 0);
+    items.push({
+      tone: 'is-success',
+      text: `✓ Initial context "${state.initialContextName.trim()}" queued with ${activeClients.length} runtime client(s).`,
+    });
+  } else {
+    items.push({ tone: 'is-info', text: 'ℹ Initial context skipped (you can create contexts later via /api/v1/contexts).', step: 4 });
+  }
+
+  if (!state.oauthRequireHttpsMetadata) {
+    items.push({
+      tone: 'is-warning',
+      text: '⚠ RequireHttpsMetadata is disabled — only recommended for local/testing environments.',
+      step: 2,
+    });
+  }
+
+  if (state.forwardedHeadersEnabled && !state.knownProxiesText.trim() && !state.knownNetworksText.trim()) {
+    items.push({
+      tone: 'is-warning',
+      text: '⚠ Forwarded Headers enabled with no Known Proxies or Known Networks configured.',
+      step: 2,
+    });
+  }
+
+  for (const item of items) {
+    const row = el('div', 'dv-preflight-row');
+    row.appendChild(el('span', undefined, item.text));
+    if (item.step !== undefined) {
+      const targetStep = item.step;
+      const editBtn = el('button', 'button is-small is-light', 'Edit');
+      editBtn.type = 'button';
+      editBtn.addEventListener('click', () => onGoToStep(targetStep));
+      row.appendChild(editBtn);
+    }
+    list.appendChild(row);
+  }
+
+  wrap.appendChild(list);
+  return wrap;
+}
+
+function buildSummaryGrid(state: WizardState): HTMLElement {
   const dbProviderDisplay = state.dbTestResult?.willCreateOnInitialize
     ? `${state.dbProvider} (new database will be created & migrated on initialization)`
     : state.dbProvider;
+
+  const activeClients = state.initialContextClients.filter((c) => c.clientId.trim().length > 0);
+  const contextDisplay =
+    state.includeInitialContext && state.initialContextName.trim()
+      ? `${state.initialContextName.trim()} (${activeClients.length} client${activeClients.length === 1 ? '' : 's'})`
+      : 'Skipped (create later via /api/v1/contexts)';
 
   const summary = el('div', 'dv-summary-grid mb-4');
   const rows: Array<[string, string]> = [
@@ -31,85 +195,129 @@ export function renderReviewStep(
     ['OIDC Metadata', state.oauthMetadataAddress],
     ['OIDC Issuer', state.oauthIssuer],
     ['Audience / Admin Role', `${state.oauthAudience} / ${state.oauthAdminRole}`],
+    ['Client ID Claim', state.oauthClientIdClaim || '(default: azp, then client_id)'],
     ['First Admin Client ID', state.adminClientId],
     ['Admin Allowed IPs', state.adminAllowedIpRanges],
+    ['First Context', contextDisplay],
     ['Cache TTL / KEK Days', `${state.cacheSecretTtlMinutes}m / ${state.kmsKekLifetimeDays}d`],
   ];
 
   for (const [key, val] of rows) {
     summary.append(el('div', 'dv-summary-key', key), el('div', 'dv-mono', val));
   }
-  root.appendChild(summary);
 
-  const feedback = el('div', 'mt-3');
-  const backBtn = el('button', 'button is-light', 'Back');
-  backBtn.type = 'button';
-  backBtn.addEventListener('click', onBack);
+  if (state.includeInitialContext && state.initialContextName.trim() && activeClients.length > 0) {
+    const clientSummary = activeClients.map((c) => `${c.clientId.trim()} (${c.allowedIpRanges.trim()})`).join('; ');
+    summary.append(el('div', 'dv-summary-key', 'Context Clients'), el('div', 'dv-mono', clientSummary));
+  }
 
-  const initBtn = el('button', 'button is-success', 'Initialize DotVault');
-  initBtn.type = 'button';
-
-  const actions = el('div', 'dv-actions');
-  actions.append(backBtn, initBtn);
-  root.append(feedback, actions);
-
-  initBtn.addEventListener('click', async () => {
-    clear(feedback);
-    initBtn.classList.add('is-loading');
-    initBtn.disabled = true;
-    backBtn.disabled = true;
-
-    try {
-      const response = await api.complete(toCompleteRequest(state));
-      api.clearSetupToken();
-      renderRestartProgress(root, response, api);
-    } catch (err) {
-      const msg = err instanceof OnboardingApiError ? err.payload.detail : 'Initialization failed.';
-      feedback.appendChild(createNotice('is-danger', msg));
-      initBtn.classList.remove('is-loading');
-      initBtn.disabled = false;
-      backBtn.disabled = false;
-    }
-  });
+  return summary;
 }
 
 function renderRestartProgress(
   root: HTMLElement,
+  state: WizardState,
   res: CompleteOnboardingResponse,
   api: OnboardingApiClient
 ): void {
   clear(root);
+
+  const contextNote = res.initialContextName
+    ? ` Initial context "${res.initialContextName}" and ${res.initialContextClientCount} runtime client(s) were registered.`
+    : '';
+
   root.append(
     el('h2', 'title is-4', 'Initialization Succeeded'),
     createNotice(
       'is-success',
-      `Configuration written with narrow permissions to ${res.envFilePath} and admin client "${res.adminClientId}" registered.`
+      `Configuration written with restricted permissions to ${res.envFilePath} and admin client "${res.adminClientId}" registered.${contextNote}`
     )
   );
 
-  const statusBox = el('div', 'notification is-info is-light');
-  statusBox.textContent = 'Waiting for DotVault.Server to restart in Normal Mode (polling /health)...';
-  root.appendChild(statusBox);
+  const steps: OnboardingExecutionStep[] = [
+    ...(res.executedSteps ?? [
+      { key: 'complete', title: 'Initialize database & write configuration', status: 'success', detail: 'Completed.' },
+    ]),
+    {
+      key: 'restart',
+      title: 'Restart DotVault.Server in Normal Mode',
+      status: 'running',
+      detail: 'Polling /health until Normal Mode reports Healthy...',
+    },
+  ];
+
+  const stepsBox = el('div', 'mb-4');
+  renderExecutionSteps(stepsBox, steps);
+  root.appendChild(stepsBox);
+
+  const snippet = buildQuickStartSnippet(state, window.location.origin);
+  if (snippet) {
+    root.appendChild(createCopySnippetBox('Quick Start: DotVault.Client Environment Variables', snippet));
+  }
 
   const startedAt = Date.now();
   const poll = async (): Promise<void> => {
+    const elapsedSec = Math.max(1, Math.round((Date.now() - startedAt) / 1000));
     const health = await api.checkHealth();
+    const restartStep = steps[steps.length - 1];
+
     if (health === 'Healthy') {
-      statusBox.className = 'notification is-success is-light';
-      statusBox.textContent =
-        'DotVault.Server is now running in Normal Mode (/health = Healthy). This onboarding wizard is permanently disabled (404).';
+      restartStep.status = 'success';
+      restartStep.detail = 'DotVault.Server is running in Normal Mode (/health = Healthy). This onboarding wizard is now permanently disabled (404).';
+      renderExecutionSteps(stepsBox, steps);
       return;
     }
 
     if (Date.now() - startedAt > 15_000) {
-      statusBox.className = 'notification is-warning is-light';
-      statusBox.textContent =
-        'DotVault.Server stopped cleanly after initialization. If running standalone (e.g., dotnet run), please start the server manually; under IIS/supervisor it will start automatically on the next request.';
+      restartStep.status = 'warning';
+      restartStep.detail =
+        'DotVault.Server stopped cleanly after initialization. If running standalone (e.g. dotnet run), start the server manually; under IIS/supervisor it restarts automatically on the next request.';
+      renderExecutionSteps(stepsBox, steps);
       return;
     }
 
+    restartStep.detail = `Waiting for Normal Mode restart (polling /health, ${elapsedSec}s elapsed)...`;
+    renderExecutionSteps(stepsBox, steps);
     setTimeout(() => void poll(), 1500);
   };
 
   setTimeout(() => void poll(), 1200);
 }
+
+function markFailedStep(steps: OnboardingExecutionStep[], errorCode: string | undefined, detail: string): void {
+  const targetKey =
+    errorCode === 'DatabaseNotReady' || errorCode === 'DatabaseMigrationsPending'
+      ? 'prepare-db'
+      : errorCode === 'AlreadyInitialized'
+        ? 'write-env'
+        : 'validate';
+
+  let reachedTarget = false;
+  for (const step of steps) {
+    if (step.key === targetKey) {
+      step.status = 'error';
+      step.detail = detail;
+      reachedTarget = true;
+    } else if (!reachedTarget) {
+      step.status = 'success';
+      step.detail = 'Completed.';
+    } else {
+      step.status = 'pending';
+      step.detail = 'Not executed.';
+    }
+  }
+}
+
+function remediationForCompletionError(errorCode: string | undefined): string {
+  switch (errorCode) {
+    case 'DatabaseNotReady':
+    case 'DatabaseMigrationsPending':
+      return 'Return to Step 2 (Database), apply pending EF Core migrations or verify connectivity, then retry.';
+    case 'AlreadyInitialized':
+      return 'An environment file already exists in the configuration directory. Restart DotVault.Server to enter Normal Mode.';
+    default:
+      return 'Fix the highlighted issue above and click Initialize DotVault again—your entered settings are preserved.';
+  }
+}
+
+export type { OnboardingDiagnostic };

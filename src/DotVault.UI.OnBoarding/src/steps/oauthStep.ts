@@ -1,5 +1,5 @@
 import { OnboardingApiClient, OnboardingApiError } from '../api';
-import { clear, createField, createNotice, el } from '../dom';
+import { clear, createField, el, renderDiagnostics } from '../dom';
 import type { WizardState } from '../state';
 
 export function renderOAuthStep(
@@ -11,7 +11,11 @@ export function renderOAuthStep(
 ): void {
   root.append(
     el('h2', 'title is-4', '3. OAuth / OIDC Server Settings'),
-    el('p', 'mb-4', 'Point DotVault to your OpenID Connect provider for JWT signature and claim validation.')
+    el(
+      'p',
+      'mb-4',
+      'Point DotVault to your OpenID Connect provider. Click Discover OIDC to verify metadata reachability and live JWKS signing keys.'
+    )
   );
 
   const form = el('form');
@@ -28,9 +32,13 @@ export function renderOAuthStep(
   const httpsLabel = el('label', 'checkbox');
   httpsLabel.append(httpsCheckbox, document.createTextNode(' Require HTTPS for OIDC metadata discovery (recommended)'));
 
-  const discoverBtn = el('button', 'button is-info is-light', 'Discover OIDC');
+  const discoverBtn = el('button', 'button is-info is-light', 'Discover & Verify JWKS');
   discoverBtn.type = 'button';
   const discoverFeedback = el('div', 'mt-2 mb-3');
+
+  if (state.oauthTestResult?.diagnostics?.length) {
+    renderDiagnostics(discoverFeedback, state.oauthTestResult.diagnostics);
+  }
 
   const metaAddon = el('div', 'field has-addons');
   const metaCtrl = el('div', 'control is-expanded');
@@ -47,15 +55,24 @@ export function renderOAuthStep(
       const res = await api.testOAuth({
         metadataAddress: metadataInput.value.trim(),
         requireHttpsMetadata: httpsCheckbox.checked,
+        expectedIssuer: issuerInput.value.trim() || null,
       });
       state.oauthTestResult = res;
-      issuerInput.value = res.issuer;
-      discoverFeedback.appendChild(
-        createNotice('is-success', `OIDC discovery succeeded. Issuer set to "${res.issuer}" (JWKS verified).`)
-      );
+      if (res.reachable && res.issuer) {
+        issuerInput.value = res.issuer;
+      }
+      renderDiagnostics(discoverFeedback, res.diagnostics ?? []);
     } catch (err) {
       const msg = err instanceof OnboardingApiError ? err.payload.detail : 'OIDC discovery request failed.';
-      discoverFeedback.appendChild(createNotice('is-danger', msg));
+      renderDiagnostics(discoverFeedback, [
+        {
+          severity: 'error',
+          code: 'OAuthMetadataInvalid',
+          title: 'Invalid OIDC Metadata Address',
+          detail: msg,
+          remediation: 'Enter a valid absolute URL (e.g. https://idp.example.com/.well-known/openid-configuration).',
+        },
+      ]);
     } finally {
       discoverBtn.classList.remove('is-loading');
       discoverBtn.disabled = false;

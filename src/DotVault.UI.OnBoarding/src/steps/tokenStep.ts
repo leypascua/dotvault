@@ -35,6 +35,17 @@ export function renderTokenStep(
     );
   }
 
+  if (state.tokenVerified) {
+    root.appendChild(createNotice('is-success', 'Setup token is already verified for this browser session.'));
+    const continueBtn = el('button', 'button is-primary', 'Next: Database');
+    continueBtn.type = 'button';
+    continueBtn.addEventListener('click', onNext);
+    const verifiedActions = el('div', 'dv-actions');
+    verifiedActions.append(el('span'), continueBtn);
+    root.appendChild(verifiedActions);
+    return;
+  }
+
   const form = el('form');
   const tokenInput = el('input', 'input dv-mono');
   tokenInput.type = 'password';

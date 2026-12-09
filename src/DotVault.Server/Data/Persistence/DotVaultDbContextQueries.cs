@@ -65,6 +65,11 @@ public static class DotVaultDbContextQueries
         CancellationToken ct = default) =>
         db.AdminClients.CountAsync(ct);
 
+    public static Task<int> CountContextsAsync(
+        this DotVaultDbContext db,
+        CancellationToken ct = default) =>
+        db.Contexts.CountAsync(ct);
+
     public static async Task<SecretVersionLookup?> FindActiveSecretWithVersionAsync(
         this DotVaultDbContext db,
         Guid contextId,

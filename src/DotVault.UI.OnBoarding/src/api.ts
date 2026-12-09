@@ -3,6 +3,8 @@ import type {
   CompleteOnboardingRequest,
   CompleteOnboardingResponse,
   OnboardingStatusResponse,
+  TestClientCredentialsRequest,
+  TestClientCredentialsResponse,
   TestDatabaseRequest,
   TestDatabaseResponse,
   TestOAuthRequest,
@@ -58,6 +60,14 @@ export class OnboardingApiClient {
   async testOAuth(req: TestOAuthRequest): Promise<TestOAuthResponse> {
     return this.request<TestOAuthResponse>(
       '/api/onboarding/test-oauth',
+      { method: 'POST', body: JSON.stringify(req) },
+      true
+    );
+  }
+
+  async testClientCredentials(req: TestClientCredentialsRequest): Promise<TestClientCredentialsResponse> {
+    return this.request<TestClientCredentialsResponse>(
+      '/api/onboarding/test-client-credentials',
       { method: 'POST', body: JSON.stringify(req) },
       true
     );

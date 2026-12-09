@@ -42,7 +42,7 @@ public sealed class OnboardingE2ETests : IDisposable
     }
 
     [Fact]
-    public async Task FullOnboardingLifecycle_SecuresTokenEnforcesMigrationsWritesEnvAndLocksOutOnRestart()
+    public async Task FullOnboardingLifecycle_WithDiagnosticsCredentialsAndInitialContext_WorksEndToEnd()
     {
         var shutdownTriggered = 0;
 
@@ -52,7 +52,7 @@ public sealed class OnboardingE2ETests : IDisposable
             using var client = onboardingFactory.CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false });
             client.DefaultRequestHeaders.Add(DotVaultTestFactory.RemoteIpHeader, "10.50.0.10");
 
-            // Root redirects to /onboarding/; /onboarding/ serves SPA with CSP when built; /health reports Onboarding; /api/v1/* is NOT mounted (404)
+            // Root redirects to /onboarding/; /onboarding/ serves SPA with CSP; /health reports Onboarding; /api/v1/* is NOT mounted (404)
             var rootResp = await client.GetAsync("/");
             Assert.Equal(HttpStatusCode.Redirect, rootResp.StatusCode);
             Assert.Equal("/onboarding/", rootResp.Headers.Location?.OriginalString);
@@ -61,8 +61,7 @@ public sealed class OnboardingE2ETests : IDisposable
             Assert.Equal(HttpStatusCode.OK, spaResp.StatusCode);
             Assert.True(spaResp.Headers.Contains("Content-Security-Policy"));
             Assert.Equal("DENY", spaResp.Headers.GetValues("X-Frame-Options").Single());
-            var spaHtml = await spaResp.Content.ReadAsStringAsync();
-            Assert.Contains("DotVault Setup", spaHtml);
+            Assert.Contains("DotVault Setup", await spaResp.Content.ReadAsStringAsync());
 
             var health = await client.GetFromJsonAsync<JsonElement>("/health");
             Assert.Equal("Onboarding", health.GetProperty("status").GetString());
@@ -82,18 +81,13 @@ public sealed class OnboardingE2ETests : IDisposable
             Assert.True(Path.IsPathFullyQualified(status.ConfigurationDirectory));
             Assert.Equal("File", status.TokenSource);
             Assert.Equal($"Data Source={Path.Combine(Directory.GetCurrentDirectory(), "dotvault.db")}", status.Defaults.DefaultSqliteConnectionString);
-            Assert.Equal("dotvault-server", status.Defaults.OAuthAudience);
-            Assert.Equal("dotvault.Admin", status.Defaults.OAuthAdminRole);
-            Assert.Equal("roles", status.Defaults.OAuthRolesClaim);
             Assert.NotNull(status.TokenFilePath);
             Assert.True(File.Exists(status.TokenFilePath));
 
             var setupToken = File.ReadAllText(status.TokenFilePath!).Trim();
 
-            // Missing token -> 401
+            // Missing token -> 401; brute-force -> 429
             Assert.Equal(HttpStatusCode.Unauthorized, (await client.PostAsync("/api/onboarding/verify-token", null)).StatusCode);
-
-            // Brute-force lockout from a different IP -> 429
             using var attacker = onboardingFactory.CreateClient();
             attacker.DefaultRequestHeaders.Add(DotVaultTestFactory.RemoteIpHeader, "192.168.99.99");
             attacker.DefaultRequestHeaders.Add(OnboardingTokenStore.TokenHeaderName, "wrong-token");
@@ -105,12 +99,12 @@ public sealed class OnboardingE2ETests : IDisposable
             client.DefaultRequestHeaders.Add(OnboardingTokenStore.TokenHeaderName, setupToken);
             Assert.Equal(HttpStatusCode.OK, (await client.PostAsync("/api/onboarding/verify-token", null)).StatusCode);
 
-            // :memory: SQLite connection string is rejected
+            // :memory: SQLite rejected with 400
             Assert.Equal(HttpStatusCode.BadRequest, (await client.PostAsJsonAsync(
                 "/api/onboarding/test-database",
                 new TestDatabaseRequest("Sqlite", "Data Source=:memory:"))).StatusCode);
 
-            // Existing unmigrated SQLite DB -> schemaReady == false, willCreateOnInitialize == false & complete rejected with 400
+            // Existing unmigrated SQLite DB -> warning diagnostic + complete rejected with 400
             var existingUnmigratedPath = Path.Combine(_tempDir, "existing-unmigrated.db");
             File.WriteAllBytes(existingUnmigratedPath, []);
             var existingConnString = $"Data Source={existingUnmigratedPath}";
@@ -122,6 +116,7 @@ public sealed class OnboardingE2ETests : IDisposable
             Assert.False(unmigrated.WillCreateOnInitialize);
             Assert.NotEmpty(unmigrated.PendingMigrations);
             Assert.Contains("SqliteDotVaultDbContext", unmigrated.MigrationCommandHint);
+            Assert.Contains(unmigrated.Diagnostics, d => d.Severity == DiagnosticSeverity.Warning && d.Code == "DatabaseMigrationsPending" && !string.IsNullOrWhiteSpace(d.Remediation));
 
             var unmigratedReq = new CompleteOnboardingRequest(
                 new OnboardingDatabaseInput("Sqlite", existingConnString),
@@ -129,7 +124,7 @@ public sealed class OnboardingE2ETests : IDisposable
                 new OnboardingAdminClientInput("bootstrap-admin-cli", "10.50.0.0/16", "Bootstrap admin"));
             Assert.Equal(HttpStatusCode.BadRequest, (await client.PostAsJsonAsync("/api/onboarding/complete", unmigratedReq)).StatusCode);
 
-            // Non-existent SQLite DB -> willCreateOnInitialize == true -> created & migrated implicitly on Step 5 complete!
+            // Non-existent SQLite DB -> willCreateOnInitialize == true with info diagnostic
             var connString = $"Data Source={_dbPath}";
             Assert.False(File.Exists(_dbPath));
             var newSqlite = await (await client.PostAsJsonAsync(
@@ -139,30 +134,104 @@ public sealed class OnboardingE2ETests : IDisposable
             Assert.False(newSqlite.SchemaReady);
             Assert.True(newSqlite.WillCreateOnInitialize);
             Assert.NotEmpty(newSqlite.PendingMigrations);
-            Assert.False(File.Exists(_dbPath)); // probe must not create the file
+            Assert.Contains(newSqlite.Diagnostics, d => d.Code == "SqliteWillInitialize" && d.Severity == DiagnosticSeverity.Info);
+            Assert.False(File.Exists(_dbPath)); // probe must not create file
 
-            // Test OIDC discovery
+            // Test OIDC discovery + live JWKS verification + issuer mismatch warning
             var oidcResp = await (await client.PostAsJsonAsync(
                 "/api/onboarding/test-oauth",
-                new TestOAuthRequest(TestOidcServer.MetadataAddress, RequireHttpsMetadata: false))).Content.ReadFromJsonAsync<TestOAuthResponse>();
+                new TestOAuthRequest(TestOidcServer.MetadataAddress, RequireHttpsMetadata: true, ExpectedIssuer: TestOidcServer.Issuer + "/"))).Content.ReadFromJsonAsync<TestOAuthResponse>();
             Assert.True(oidcResp!.Reachable);
+            Assert.True(oidcResp.JwksReachable);
+            Assert.Equal(1, oidcResp.SigningKeyCount);
             Assert.Equal(TestOidcServer.Issuer, oidcResp.Issuer);
+            Assert.Equal(TestOidcServer.TokenAddress, oidcResp.TokenEndpoint);
+            Assert.Contains(oidcResp.Diagnostics, d => d.Code == "OAuthJwksVerified" && d.Severity == DiagnosticSeverity.Success);
+            Assert.Contains(oidcResp.Diagnostics, d => d.Code == "OAuthIssuerAdjusted" && d.Severity == DiagnosticSeverity.Warning);
 
-            // Complete onboarding -> implicitly creates & migrates new SQLite DB, writes .env.Testing, deletes token, schedules shutdown
+            // Live client credential diagnostics: bad secret -> invalid_client with remediation
+            var oauthInput = new OnboardingOAuthInput(
+                TestOidcServer.MetadataAddress, TestOidcServer.Issuer, Audience: TestOidcServer.Audience, RequireHttpsMetadata: true);
+            var badSecret = await (await client.PostAsJsonAsync(
+                "/api/onboarding/test-client-credentials",
+                new TestClientCredentialsRequest(oauthInput, "bootstrap-admin-cli", "wrong-secret", "10.50.0.0/16", "Admin")))
+                .Content.ReadFromJsonAsync<TestClientCredentialsResponse>();
+            Assert.False(badSecret!.OverallPassed);
+            Assert.False(badSecret.TokenAcquired);
+            Assert.Contains(badSecret.Diagnostics, d => d.Code == "OAuthInvalidClient" && d.Severity == DiagnosticSeverity.Error && !string.IsNullOrWhiteSpace(d.Remediation));
+
+            // Live client credential diagnostics: wrong audience -> JwtAudienceMismatch
+            var badAud = await (await client.PostAsJsonAsync(
+                "/api/onboarding/test-client-credentials",
+                new TestClientCredentialsRequest(oauthInput, "bootstrap-admin-cli", TestOidcServer.ValidTestSecret, "10.50.0.0/16", "Admin", Scope: "wrong-aud")))
+                .Content.ReadFromJsonAsync<TestClientCredentialsResponse>();
+            Assert.False(badAud!.OverallPassed);
+            Assert.True(badAud.SignatureValid);
+            Assert.False(badAud.AudienceValid);
+            Assert.Contains(badAud.Diagnostics, d => d.Code == "JwtAudienceMismatch" && d.Severity == DiagnosticSeverity.Error);
+
+            // Live client credential diagnostics: client ID mismatch -> JwtClientIdMismatch
+            var badClientClaim = await (await client.PostAsJsonAsync(
+                "/api/onboarding/test-client-credentials",
+                new TestClientCredentialsRequest(oauthInput, "bootstrap-admin-cli", TestOidcServer.ValidTestSecret, "10.50.0.0/16", "Admin", Scope: "wrong-client-claim")))
+                .Content.ReadFromJsonAsync<TestClientCredentialsResponse>();
+            Assert.False(badClientClaim!.OverallPassed);
+            Assert.False(badClientClaim.ClientIdMatched);
+            Assert.Contains(badClientClaim.Diagnostics, d => d.Code == "JwtClientIdMismatch" && d.Severity == DiagnosticSeverity.Error);
+
+            // Live client credential diagnostics: valid credentials, caller IP outside allowlist -> passes with warning
+            var ipWarn = await (await client.PostAsJsonAsync(
+                "/api/onboarding/test-client-credentials",
+                new TestClientCredentialsRequest(oauthInput, "billing-worker", TestOidcServer.ValidTestSecret, "10.60.0.0/16", "ContextClient")))
+                .Content.ReadFromJsonAsync<TestClientCredentialsResponse>();
+            Assert.True(ipWarn!.OverallPassed);
+            Assert.False(ipWarn.IpAllowedForCaller);
+            Assert.Contains(ipWarn.Diagnostics, d => d.Code == "CallerIpNotInAllowlist" && d.Severity == DiagnosticSeverity.Warning);
+
+            // Live client credential diagnostics: full green Admin pass with AdminRole info
+            var fullPass = await (await client.PostAsJsonAsync(
+                "/api/onboarding/test-client-credentials",
+                new TestClientCredentialsRequest(oauthInput, "bootstrap-admin-cli", TestOidcServer.ValidTestSecret, "10.50.0.0/16", "Admin", Scope: "with-admin-role")))
+                .Content.ReadFromJsonAsync<TestClientCredentialsResponse>();
+            Assert.True(fullPass!.OverallPassed);
+            Assert.True(fullPass.TokenAcquired);
+            Assert.True(fullPass.SignatureValid);
+            Assert.True(fullPass.AudienceValid);
+            Assert.True(fullPass.ClientIdMatched);
+            Assert.True(fullPass.IpAllowedForCaller);
+            Assert.True(fullPass.HasAdminRole);
+
+            // Duplicate client IDs in InitialContext rejected with 400 (token remains valid)
+            var dupCtxReq = new CompleteOnboardingRequest(
+                new OnboardingDatabaseInput("Sqlite", connString),
+                oauthInput,
+                new OnboardingAdminClientInput("bootstrap-admin-cli", "10.50.0.0/16", "Bootstrap admin"),
+                InitialContext: new OnboardingContextInput("billing-api", "Billing", [
+                    new OnboardingContextClientInput("billing-web", "10.50.0.0/16"),
+                    new OnboardingContextClientInput("billing-web", "10.60.0.0/16")
+                ]));
+            Assert.Equal(HttpStatusCode.BadRequest, (await client.PostAsJsonAsync("/api/onboarding/complete", dupCtxReq)).StatusCode);
+
+            // Complete onboarding WITH initial context + 2 runtime clients -> 200 OK
             var completeReq = new CompleteOnboardingRequest(
                 new OnboardingDatabaseInput("Sqlite", connString),
-                new OnboardingOAuthInput(
-                    TestOidcServer.MetadataAddress,
-                    TestOidcServer.Issuer,
-                    Audience: TestOidcServer.Audience,
-                    RequireHttpsMetadata: false),
-                new OnboardingAdminClientInput("bootstrap-admin-cli", "10.50.0.0/16", "Bootstrap admin"));
+                oauthInput,
+                new OnboardingAdminClientInput("bootstrap-admin-cli", "10.50.0.0/16", "Bootstrap admin"),
+                InitialContext: new OnboardingContextInput("billing-api", "Billing secrets", [
+                    new OnboardingContextClientInput("billing-web", "10.50.0.0/16"),
+                    new OnboardingContextClientInput("billing-worker", "10.60.0.0/16")
+                ]));
 
             var completeResp = await client.PostAsJsonAsync("/api/onboarding/complete", completeReq);
             Assert.Equal(HttpStatusCode.OK, completeResp.StatusCode);
             Assert.True(File.Exists(_dbPath));
             var payload = await completeResp.Content.ReadFromJsonAsync<CompleteOnboardingResponse>();
             Assert.True(payload!.Initialized);
+            Assert.Equal("billing-api", payload.InitialContextName);
+            Assert.Equal(2, payload.InitialContextClientCount);
+            Assert.NotNull(payload.ExecutedSteps);
+            Assert.Equal(4, payload.ExecutedSteps!.Count);
+            Assert.All(payload.ExecutedSteps, s => Assert.Equal(DiagnosticSeverity.Success, s.Status));
             Assert.True(File.Exists(payload.EnvFilePath));
             Assert.False(File.Exists(status.TokenFilePath));
             Assert.Equal(1, Volatile.Read(ref shutdownTriggered));
@@ -171,31 +240,128 @@ public sealed class OnboardingE2ETests : IDisposable
             Assert.Equal(HttpStatusCode.Conflict, (await client.PostAsJsonAsync("/api/onboarding/complete", completeReq)).StatusCode);
         }
 
-        // Phase 2: Fresh boot against the initialized config dir runs in Normal Mode
+        // Phase 2: Restart in Normal Mode
         using var normalFactory = new NormalRestartTestFactory(_oidc, _clock);
-        using var normalClient = normalFactory.CreateClient();
-        normalClient.DefaultRequestHeaders.Add(DotVaultTestFactory.RemoteIpHeader, "10.50.0.10");
+        using var adminClient = normalFactory.CreateClient();
+        adminClient.DefaultRequestHeaders.Add(DotVaultTestFactory.RemoteIpHeader, "10.50.0.10");
 
-        var normalHealth = await normalClient.GetFromJsonAsync<JsonElement>("/health");
+        var normalHealth = await adminClient.GetFromJsonAsync<JsonElement>("/health");
         Assert.Equal("Healthy", normalHealth.GetProperty("status").GetString());
 
         // Onboarding routes are completely gone (404)
-        Assert.Equal(HttpStatusCode.NotFound, (await normalClient.GetAsync("/onboarding/")).StatusCode);
-        Assert.Equal(HttpStatusCode.NotFound, (await normalClient.GetAsync("/api/onboarding/status")).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await adminClient.GetAsync("/onboarding/")).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await adminClient.GetAsync("/api/onboarding/status")).StatusCode);
 
-        // Onboarded AdminClient (NO AdminRole!) can immediately create contexts & write/read secrets
+        // Onboarded AdminClient sees the seeded context & clients and writes a secret
         var adminJwt = _oidc.MintToken(_clock, roles: null, azp: "bootstrap-admin-cli");
-        normalClient.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", adminJwt);
+        adminClient.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", adminJwt);
 
-        Assert.Equal(HttpStatusCode.Created, (await normalClient.PostAsJsonAsync(
-            "/api/v1/contexts", new CreateContextRequest("PostOnboardingApp", "Works!"))).StatusCode);
-        Assert.Equal(HttpStatusCode.Created, (await normalClient.PutAsJsonAsync(
-            "/api/v1/contexts/PostOnboardingApp/environments/Production/secrets",
-            new UpsertSecretRequest("/", "HELLO", "world"))).StatusCode);
+        var ctxDetail = await adminClient.GetFromJsonAsync<ContextDetailDto>("/api/v1/contexts/billing-api");
+        Assert.Equal("billing-api", ctxDetail!.Name);
+        Assert.Equal(2, ctxDetail.Clients.Count);
 
-        var secret = await normalClient.GetFromJsonAsync<SecretValueResponse>(
-            "/api/v1/contexts/PostOnboardingApp/environments/Production/secrets?path=/&key=HELLO");
-        Assert.Equal("world", secret!.Value);
+        Assert.Equal(HttpStatusCode.Created, (await adminClient.PutAsJsonAsync(
+            "/api/v1/contexts/billing-api/environments/Production/secrets",
+            new UpsertSecretRequest("/", "DB_PASS", "s3cr3t"))).StatusCode);
+
+        // Onboarded ContextClient 'billing-web' reads secret immediately from allowed IP (10.50.0.10)
+        using var webClient = normalFactory.CreateClient();
+        webClient.DefaultRequestHeaders.Add(DotVaultTestFactory.RemoteIpHeader, "10.50.0.10");
+        webClient.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", _oidc.MintToken(_clock, azp: "billing-web"));
+        var readBack = await webClient.GetFromJsonAsync<SecretValueResponse>(
+            "/api/v1/contexts/billing-api/environments/Production/secrets?path=/&key=DB_PASS");
+        Assert.Equal("s3cr3t", readBack!.Value);
+
+        // Onboarded ContextClient 'billing-worker' is rejected (403) from 10.50.0.10, allowed (200) from 10.60.0.5
+        using var workerBlocked = normalFactory.CreateClient();
+        workerBlocked.DefaultRequestHeaders.Add(DotVaultTestFactory.RemoteIpHeader, "10.50.0.10");
+        workerBlocked.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", _oidc.MintToken(_clock, azp: "billing-worker"));
+        Assert.Equal(HttpStatusCode.Forbidden, (await workerBlocked.GetAsync(
+            "/api/v1/contexts/billing-api/environments/Production/secrets?path=/&key=DB_PASS")).StatusCode);
+
+        using var workerAllowed = normalFactory.CreateClient();
+        workerAllowed.DefaultRequestHeaders.Add(DotVaultTestFactory.RemoteIpHeader, "10.60.0.5");
+        workerAllowed.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", _oidc.MintToken(_clock, azp: "billing-worker"));
+        var workerSecret = await workerAllowed.GetFromJsonAsync<SecretValueResponse>(
+            "/api/v1/contexts/billing-api/environments/Production/secrets?path=/&key=DB_PASS");
+        Assert.Equal("s3cr3t", workerSecret!.Value);
+    }
+
+    [Fact]
+    public async Task Onboarding_WithSkippedContextOrPreExistingContextUpsert_SucceedsIdempotently()
+    {
+        var connString = $"Data Source={_dbPath}";
+        var opts = new DbContextOptionsBuilder<SqliteDotVaultDbContext>().UseSqlite(connString).Options;
+        await using (var db = new SqliteDotVaultDbContext(opts))
+        {
+            await db.Database.MigrateAsync();
+            await db.UpsertContextAsync("ExistingApp", "EXISTINGAPP", "Pre-existing", _clock.GetUtcNow().ToUniversalTime());
+            await db.SaveChangesAsync();
+        }
+
+        using var factory = new OnboardingTestFactory(_oidc, _clock, () => { });
+        using var client = factory.CreateClient();
+        var status = await client.GetFromJsonAsync<OnboardingStatusResponse>("/api/onboarding/status");
+        var setupToken = File.ReadAllText(status!.TokenFilePath!).Trim();
+        client.DefaultRequestHeaders.Add(OnboardingTokenStore.TokenHeaderName, setupToken);
+
+        // Probe reports existingContextCount == 1 and info diagnostic
+        var probe = await (await client.PostAsJsonAsync(
+            "/api/onboarding/test-database",
+            new TestDatabaseRequest("Sqlite", connString))).Content.ReadFromJsonAsync<TestDatabaseResponse>();
+        Assert.True(probe!.SchemaReady);
+        Assert.Equal(1, probe.ExistingContextCount);
+        Assert.Contains(probe.Diagnostics, d => d.Code == "ExistingDataDetected" && d.Severity == DiagnosticSeverity.Info);
+
+        // Upserting into ExistingApp (case-insensitive normalized name) succeeds idempotently
+        var completeReq = new CompleteOnboardingRequest(
+            new OnboardingDatabaseInput("Sqlite", connString),
+            new OnboardingOAuthInput(TestOidcServer.MetadataAddress, TestOidcServer.Issuer, Audience: TestOidcServer.Audience),
+            new OnboardingAdminClientInput("admin-1", "127.0.0.1/32"),
+            InitialContext: new OnboardingContextInput("existingapp", null, [new OnboardingContextClientInput("existing-web", "127.0.0.1/32")]));
+
+        var resp = await client.PostAsJsonAsync("/api/onboarding/complete", completeReq);
+        Assert.Equal(HttpStatusCode.OK, resp.StatusCode);
+        var payload = await resp.Content.ReadFromJsonAsync<CompleteOnboardingResponse>();
+        Assert.Equal("existingapp", payload!.InitialContextName);
+        Assert.Equal(1, payload.InitialContextClientCount);
+
+        await using (var verifyDb = new SqliteDotVaultDbContext(opts))
+        {
+            var ctx = await verifyDb.FindContextWithClientsAsync("EXISTINGAPP");
+            Assert.NotNull(ctx);
+            Assert.Equal("Pre-existing", ctx!.Description); // preserved when new description is null
+            var clientEntity = Assert.Single(ctx.Clients);
+            Assert.Equal("existing-web", clientEntity.OAuthClientId);
+        }
+    }
+
+    [Fact]
+    public async Task Onboarding_WithNullInitialContext_SkipsContextSeedingCleanly()
+    {
+        var connString = $"Data Source={_dbPath}";
+        using var factory = new OnboardingTestFactory(_oidc, _clock, () => { });
+        using var client = factory.CreateClient();
+        var status = await client.GetFromJsonAsync<OnboardingStatusResponse>("/api/onboarding/status");
+        var setupToken = File.ReadAllText(status!.TokenFilePath!).Trim();
+        client.DefaultRequestHeaders.Add(OnboardingTokenStore.TokenHeaderName, setupToken);
+
+        var completeReq = new CompleteOnboardingRequest(
+            new OnboardingDatabaseInput("Sqlite", connString),
+            new OnboardingOAuthInput(TestOidcServer.MetadataAddress, TestOidcServer.Issuer, Audience: TestOidcServer.Audience),
+            new OnboardingAdminClientInput("admin-only", "127.0.0.1/32"),
+            InitialContext: null);
+
+        var resp = await client.PostAsJsonAsync("/api/onboarding/complete", completeReq);
+        Assert.Equal(HttpStatusCode.OK, resp.StatusCode);
+        var payload = await resp.Content.ReadFromJsonAsync<CompleteOnboardingResponse>();
+        Assert.Null(payload!.InitialContextName);
+        Assert.Equal(0, payload.InitialContextClientCount);
+
+        var opts = new DbContextOptionsBuilder<SqliteDotVaultDbContext>().UseSqlite(connString).Options;
+        await using var verifyDb = new SqliteDotVaultDbContext(opts);
+        Assert.Equal(0, await verifyDb.CountContextsAsync());
+        Assert.Equal(1, await verifyDb.CountAdminClientsAsync());
     }
 
     public void Dispose()
@@ -222,7 +388,7 @@ public sealed class OnboardingE2ETests : IDisposable
                 services.Replace(ServiceDescriptor.Singleton(new OnboardingShutdownTrigger(onShutdown)));
                 services.AddTransient<IStartupFilter, RemoteIpFilter>();
                 services.AddHttpClient(OnboardingOidcValidator.HttpClientName)
-                    .ConfigurePrimaryHttpMessageHandler(oidc.CreateBackchannelHandler);
+                    .ConfigurePrimaryHttpMessageHandler(() => oidc.CreateBackchannelHandler(clock));
             });
         }
     }
@@ -240,7 +406,7 @@ public sealed class OnboardingE2ETests : IDisposable
                 services.AddTransient<IStartupFilter, RemoteIpFilter>();
                 services.Configure<JwtBearerOptions>(JwtBearerDefaults.AuthenticationScheme, jwt =>
                 {
-                    jwt.BackchannelHttpHandler = oidc.CreateBackchannelHandler();
+                    jwt.BackchannelHttpHandler = oidc.CreateBackchannelHandler(clock);
                     jwt.TokenValidationParameters.LifetimeValidator = (notBefore, expires, _, _) =>
                     {
                         var now = clock.GetUtcNow().UtcDateTime;

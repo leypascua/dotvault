@@ -1,12 +1,21 @@
 import type {
   CompleteOnboardingRequest,
+  OnboardingOAuthPayload,
   OnboardingStatusResponse,
+  TestClientCredentialsResponse,
   TestDatabaseResponse,
   TestOAuthResponse,
 } from './types';
 
+export interface ContextClientDraft {
+  clientId: string;
+  allowedIpRanges: string;
+  credTestResult: TestClientCredentialsResponse | null;
+}
+
 export interface WizardState {
   step: number;
+  maxStepReached: number;
   status: OnboardingStatusResponse;
   tokenVerified: boolean;
   dbProvider: string;
@@ -30,12 +39,21 @@ export interface WizardState {
   adminClientId: string;
   adminAllowedIpRanges: string;
   adminDescription: string;
+  adminCredTestResult: TestClientCredentialsResponse | null;
+  includeInitialContext: boolean;
+  initialContextName: string;
+  initialContextDescription: string;
+  initialContextClients: ContextClientDraft[];
 }
+
+const CONTEXT_NAME_RE = /^[A-Za-z0-9._-]{1,128}$/;
 
 export function createInitialState(status: OnboardingStatusResponse): WizardState {
   const d = status.defaults;
+  const defaultIp = status.callerIp ? `${status.callerIp}/32` : '127.0.0.1/32';
   return {
     step: 0,
+    maxStepReached: 0,
     status,
     tokenVerified: false,
     dbProvider: d.databaseProvider,
@@ -57,26 +75,50 @@ export function createInitialState(status: OnboardingStatusResponse): WizardStat
     knownProxiesText: '',
     knownNetworksText: '',
     adminClientId: '',
-    adminAllowedIpRanges: status.callerIp ? `${status.callerIp}/32` : '127.0.0.1/32',
+    adminAllowedIpRanges: defaultIp,
     adminDescription: 'Initial administrator client',
+    adminCredTestResult: null,
+    includeInitialContext: true,
+    initialContextName: '',
+    initialContextDescription: '',
+    initialContextClients: [{ clientId: '', allowedIpRanges: defaultIp, credTestResult: null }],
+  };
+}
+
+export function toOAuthPayload(state: WizardState): OnboardingOAuthPayload {
+  return {
+    metadataAddress: state.oauthMetadataAddress.trim(),
+    issuer: state.oauthIssuer.trim(),
+    audience: state.oauthAudience.trim(),
+    rolesClaim: state.oauthRolesClaim.trim(),
+    adminRole: state.oauthAdminRole.trim(),
+    clientIdClaim: state.oauthClientIdClaim.trim(),
+    requireHttpsMetadata: state.oauthRequireHttpsMetadata,
   };
 }
 
 export function toCompleteRequest(state: WizardState): CompleteOnboardingRequest {
+  const trimmedCtx = state.initialContextName.trim();
+  const initialContext =
+    state.includeInitialContext && trimmedCtx.length > 0
+      ? {
+          name: trimmedCtx,
+          description: state.initialContextDescription.trim() || null,
+          clients: state.initialContextClients
+            .map((c) => ({
+              clientId: c.clientId.trim(),
+              allowedIpRanges: c.allowedIpRanges.trim(),
+            }))
+            .filter((c) => c.clientId.length > 0),
+        }
+      : null;
+
   return {
     database: {
       provider: state.dbProvider,
       connectionString: state.dbConnectionString.trim(),
     },
-    oauth: {
-      metadataAddress: state.oauthMetadataAddress.trim(),
-      issuer: state.oauthIssuer.trim(),
-      audience: state.oauthAudience.trim(),
-      rolesClaim: state.oauthRolesClaim.trim(),
-      adminRole: state.oauthAdminRole.trim(),
-      clientIdClaim: state.oauthClientIdClaim.trim(),
-      requireHttpsMetadata: state.oauthRequireHttpsMetadata,
-    },
+    oauth: toOAuthPayload(state),
     adminClient: {
       clientId: state.adminClientId.trim(),
       allowedIpRanges: state.adminAllowedIpRanges.trim(),
@@ -92,7 +134,46 @@ export function toCompleteRequest(state: WizardState): CompleteOnboardingRequest
         knownNetworks: splitCsv(state.knownNetworksText),
       },
     },
+    initialContext,
   };
+}
+
+export function sanitizeEnvSegment(value: string): string {
+  return value.trim().toUpperCase().replace(/[.-]/g, '_');
+}
+
+export function isValidContextName(raw: string): boolean {
+  return CONTEXT_NAME_RE.test(raw.trim());
+}
+
+export function validateIpListSyntax(csv: string): string | null {
+  const raw = csv.trim();
+  if (!raw) return 'At least one IP address or CIDR range is required.';
+
+  const tokens = raw.split(',').map((t) => t.trim());
+  for (const token of tokens) {
+    if (!token) return 'Remove empty entries around commas.';
+    if (!isPlausibleIpOrCidr(token)) return `Invalid IP or CIDR entry: "${token}".`;
+  }
+  return null;
+}
+
+export function buildQuickStartSnippet(state: WizardState, origin: string): string | null {
+  if (!state.includeInitialContext || !state.initialContextName.trim()) return null;
+
+  const ctx = sanitizeEnvSegment(state.initialContextName);
+  const env = sanitizeEnvSegment(state.status.environmentName || 'Production');
+  const firstClient = state.initialContextClients.find((c) => c.clientId.trim().length > 0);
+  const tokenUrl = state.oauthTestResult?.tokenEndpoint || 'https://<your-idp>/connect/token';
+  const clientId = firstClient?.clientId.trim() || '<your-context-client-id>';
+
+  return [
+    `# DotVault.Client environment variables for context "${state.initialContextName.trim()}"`,
+    `DV_${ctx}_${env}_ENDPOINT_URL=${origin}`,
+    `DV_${ctx}_${env}_OAUTH_TOKEN_URL=${tokenUrl}`,
+    `DV_${ctx}_${env}_OAUTH_CLIENT_ID=${clientId}`,
+    `DV_${ctx}_${env}_OAUTH_CLIENT_SECRET=<your-oauth-client-secret>`,
+  ].join('\n');
 }
 
 export function maskConnectionString(raw: string): string {
@@ -104,4 +185,17 @@ function splitCsv(raw: string): string[] {
     .split(/[\n,]/)
     .map((s) => s.trim())
     .filter((s) => s.length > 0);
+}
+
+function isPlausibleIpOrCidr(token: string): boolean {
+  const parts = token.split('/');
+  if (parts.length > 2) return false;
+  const [addr, prefixStr] = parts;
+  const isV4 = /^(\d{1,3}\.){3}\d{1,3}$/.test(addr) && addr.split('.').every((n) => Number(n) <= 255);
+  const isV6 = addr.includes(':') && /^[0-9a-fA-F:.]+$/.test(addr);
+  if (!isV4 && !isV6) return false;
+  if (prefixStr === undefined) return true;
+  if (!/^\d{1,3}$/.test(prefixStr)) return false;
+  const prefix = Number(prefixStr);
+  return isV4 ? prefix >= 0 && prefix <= 32 : prefix >= 0 && prefix <= 128;
 }

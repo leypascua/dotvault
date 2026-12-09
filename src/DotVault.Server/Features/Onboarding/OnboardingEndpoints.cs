@@ -42,6 +42,7 @@ public static class OnboardingHostSetup
         services.AddHttpClient(OnboardingOidcValidator.HttpClientName)
             .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false });
         services.AddScoped<OnboardingOidcValidator>();
+        services.AddScoped<OnboardingClientCredentialTester>();
         services.AddScoped<OnboardingCompletionService>();
         services.AddProblemDetails();
         return services;
@@ -116,6 +117,12 @@ public static class OnboardingHostSetup
             (await OnboardingDatabaseValidator.TestAsync(req, ct)).ToHttpResult());
         guarded.MapPost("/test-oauth", async (TestOAuthRequest req, OnboardingOidcValidator validator, CancellationToken ct) =>
             (await validator.TestAsync(req, ct)).ToHttpResult());
+        guarded.MapPost("/test-client-credentials", async (
+            TestClientCredentialsRequest req,
+            HttpContext httpContext,
+            OnboardingClientCredentialTester tester,
+            CancellationToken ct) =>
+            (await tester.TestAsync(req, httpContext.Connection.RemoteIpAddress, ct)).ToHttpResult());
         guarded.MapPost("/complete", HandleCompleteAsync);
     }
 

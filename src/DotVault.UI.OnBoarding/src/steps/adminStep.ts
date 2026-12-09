@@ -1,9 +1,11 @@
-import { createField, el } from '../dom';
-import type { WizardState } from '../state';
+import { OnboardingApiClient } from '../api';
+import { clear, createCredentialTesterPanel, createField, el, renderDiagnostics } from '../dom';
+import { validateIpListSyntax, type WizardState } from '../state';
 
 export function renderAdminStep(
   root: HTMLElement,
   state: WizardState,
+  api: OnboardingApiClient,
   onBack: () => void,
   onNext: () => void
 ): void {
@@ -12,7 +14,7 @@ export function renderAdminStep(
     el(
       'p',
       'mb-4',
-      'Register the initial OAuth Client ID authorized to administer DotVault (in addition to JWTs carrying the configured Admin Role).'
+      'Register the initial OAuth Client ID authorized to administer DotVault across all contexts (in addition to JWTs carrying the configured Admin Role).'
     )
   );
 
@@ -57,15 +59,19 @@ export function renderAdminStep(
   const ipWrap = el('div');
   ipWrap.append(ipInput, chips);
 
-  const backBtn = el('button', 'button is-light', 'Back');
-  backBtn.type = 'button';
-  backBtn.addEventListener('click', () => {
-    persist();
-    onBack();
-  });
+  const validationArea = el('div', 'mt-3');
 
-  const nextBtn = el('button', 'button is-primary', 'Next: Review & Initialize');
-  nextBtn.type = 'submit';
+  const credTester = createCredentialTesterPanel({
+    state,
+    api,
+    targetRole: 'Admin',
+    getClientId: () => clientIdInput.value,
+    getAllowedIps: () => ipInput.value,
+    initialResult: state.adminCredTestResult,
+    onResult: (res) => {
+      state.adminCredTestResult = res;
+    },
+  });
 
   const persist = (): void => {
     state.adminClientId = clientIdInput.value.trim();
@@ -73,9 +79,34 @@ export function renderAdminStep(
     state.adminDescription = descInput.value.trim();
   };
 
+  const backBtn = el('button', 'button is-light', 'Back');
+  backBtn.type = 'button';
+  backBtn.addEventListener('click', () => {
+    persist();
+    onBack();
+  });
+
+  const nextBtn = el('button', 'button is-primary', 'Next: First Context & Clients');
+  nextBtn.type = 'submit';
+
   form.addEventListener('submit', (ev) => {
     ev.preventDefault();
+    clear(validationArea);
     persist();
+
+    const ipError = validateIpListSyntax(state.adminAllowedIpRanges);
+    if (ipError) {
+      renderDiagnostics(validationArea, [
+        {
+          severity: 'error',
+          code: 'InvalidIpAllowlist',
+          title: 'Invalid Allowed IP / CIDR Ranges',
+          detail: ipError,
+          remediation: 'Enter comma-separated IPv4/IPv6 addresses or CIDRs (e.g. 127.0.0.1/32,10.0.0.0/8).',
+        },
+      ]);
+      return;
+    }
     onNext();
   });
 
@@ -86,6 +117,8 @@ export function renderAdminStep(
     createField('Administrator OAuth Client ID', clientIdInput, 'Matched against the configured Client ID claim (azp / client_id).'),
     createField('Allowed IP / CIDR Ranges', ipWrap, 'Required comma-separated IPs or CIDRs (fail-closed).'),
     createField('Description (optional)', descInput),
+    credTester,
+    validationArea,
     actions
   );
   root.appendChild(form);
