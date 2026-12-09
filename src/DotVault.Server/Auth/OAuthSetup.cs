@@ -86,9 +86,11 @@ public static class OAuthSetup
             .AddRequirements(new DotVaultAdminRequirement()));
     }
 
-    private static void ConfigureForwardedHeaders(ForwardedHeadersOptions options, ForwardedHeadersConfig config)
+    internal static void ConfigureForwardedHeaders(ForwardedHeadersOptions options, ForwardedHeadersConfig config)
     {
-        options.ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto;
+        options.ForwardedHeaders = ForwardedHeaders.XForwardedFor
+            | ForwardedHeaders.XForwardedProto
+            | ForwardedHeaders.XForwardedPrefix;
         options.KnownProxies.Clear();
         options.KnownIPNetworks.Clear();
         if (!config.Enabled)

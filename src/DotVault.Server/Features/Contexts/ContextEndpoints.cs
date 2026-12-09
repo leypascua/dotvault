@@ -12,9 +12,9 @@ public static class ContextEndpoints
         var group = app.MapGroup("/api/v1/contexts")
             .RequireAuthorization(OAuthSetup.AdminPolicyName);
 
-        group.MapPost("/", async (CreateContextRequest req, DotVaultDbContext db, TimeProvider clock, CancellationToken ct) =>
+        group.MapPost("/", async (CreateContextRequest req, HttpContext httpContext, DotVaultDbContext db, TimeProvider clock, CancellationToken ct) =>
             (await ContextHandlers.CreateContextAsync(req, db, clock, ct))
-                .ToCreatedHttpResult(dto => $"/api/v1/contexts/{Uri.EscapeDataString(dto.Name)}"));
+                .ToCreatedHttpResult(httpContext, dto => $"/api/v1/contexts/{Uri.EscapeDataString(dto.Name)}"));
 
         group.MapGet("/", async (DotVaultDbContext db, CancellationToken ct) =>
             Results.Ok(await ContextHandlers.ListContextsAsync(db, ct)));

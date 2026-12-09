@@ -33,6 +33,7 @@ export interface WizardState {
   cacheSecretTtlMinutes: number;
   kmsKekLifetimeDays: number;
   kmsPath: string;
+  pathBase: string;
   forwardedHeadersEnabled: boolean;
   knownProxiesText: string;
   knownNetworksText: string;
@@ -71,6 +72,7 @@ export function createInitialState(status: OnboardingStatusResponse): WizardStat
     cacheSecretTtlMinutes: d.cacheSecretTtlMinutes,
     kmsKekLifetimeDays: d.kmsKekLifetimeDays,
     kmsPath: '',
+    pathBase: '',
     forwardedHeadersEnabled: false,
     knownProxiesText: '',
     knownNetworksText: '',
@@ -128,6 +130,7 @@ export function toCompleteRequest(state: WizardState): CompleteOnboardingRequest
       cacheSecretTtlMinutes: state.cacheSecretTtlMinutes,
       kmsKekLifetimeDays: state.kmsKekLifetimeDays,
       kmsPath: state.kmsPath.trim() || null,
+      pathBase: state.pathBase.trim() || null,
       forwardedHeaders: {
         enabled: state.forwardedHeadersEnabled,
         knownProxies: splitCsv(state.knownProxiesText),

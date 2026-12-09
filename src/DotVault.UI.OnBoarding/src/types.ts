@@ -127,6 +127,7 @@ export interface CompleteOnboardingRequest {
     cacheSecretTtlMinutes: number;
     kmsKekLifetimeDays: number;
     kmsPath: string | null;
+    pathBase: string | null;
     forwardedHeaders: {
       enabled: boolean;
       knownProxies: string[];

@@ -330,9 +330,14 @@ public sealed class OnboardingCompletionService(
         if (networks.IsFailure)
             return networks.Error;
 
+        var pathBase = SubPathHostingHelper.NormalizePathBase(adv.PathBase);
+        if (pathBase.IsFailure)
+            return pathBase.Error;
+
         var kmsPath = string.IsNullOrWhiteSpace(adv.KmsPath) ? null : adv.KmsPath.Trim();
         return new ValidatedAdvanced(
-            adv.CacheSecretTtlMinutes, adv.KmsKekLifetimeDays, kmsPath, fh.Enabled, proxies.Value, networks.Value);
+            adv.CacheSecretTtlMinutes, adv.KmsKekLifetimeDays, kmsPath,
+            fh.Enabled, proxies.Value, networks.Value, pathBase.Value);
     }
 
     private static Result<IReadOnlyList<string>> ValidateProxies(bool enabled, IReadOnlyList<string>? rawProxies)
@@ -390,7 +395,8 @@ public sealed class OnboardingCompletionService(
             adv.KmsPath,
             adv.ForwardedHeadersEnabled,
             adv.KnownProxies,
-            adv.KnownNetworks);
+            adv.KnownNetworks,
+            adv.PathBase);
 
     private static Result<string> RequireNonEmpty(string? raw, string code, string message)
     {
@@ -416,7 +422,8 @@ public sealed class OnboardingCompletionService(
         string? KmsPath,
         bool ForwardedHeadersEnabled,
         IReadOnlyList<string> KnownProxies,
-        IReadOnlyList<string> KnownNetworks);
+        IReadOnlyList<string> KnownNetworks,
+        string? PathBase);
 
     private sealed record ValidatedContextClient(string ClientId, string AllowedIpRanges);
 

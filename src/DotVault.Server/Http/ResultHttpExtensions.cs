@@ -19,8 +19,16 @@ public static class ResultHttpExtensions
     public static IResult ToHttpResult<T>(this Result<T> result) =>
         result.IsSuccess ? Results.Ok(result.Value) : result.Error.ToProblemResult();
 
-    public static IResult ToCreatedHttpResult<T>(this Result<T> result, Func<T, string> locationFactory) =>
-        result.IsSuccess ? Results.Created(locationFactory(result.Value), result.Value) : result.Error.ToProblemResult();
+    public static IResult ToCreatedHttpResult<T>(
+        this Result<T> result,
+        HttpContext httpContext,
+        Func<T, string> relativeLocationFactory) =>
+        result.IsSuccess
+            ? Results.Created(BuildLocation(httpContext, relativeLocationFactory(result.Value)), result.Value)
+            : result.Error.ToProblemResult();
+
+    public static string BuildLocation(HttpContext httpContext, string relativePathAndQuery) =>
+        $"{httpContext.Request.PathBase.ToUriComponent()}{relativePathAndQuery}";
 
     public static IResult ToNoContentHttpResult(this Result result) =>
         result.IsSuccess ? Results.NoContent() : result.Error.ToProblemResult();

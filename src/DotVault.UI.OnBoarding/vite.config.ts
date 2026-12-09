@@ -1,7 +1,7 @@
 import { defineConfig } from 'vite';
 
 export default defineConfig({
-  base: '/onboarding/',
+  base: './',
   build: {
     outDir: '../DotVault.Server/wwwroot/onboarding',
     emptyOutDir: true,

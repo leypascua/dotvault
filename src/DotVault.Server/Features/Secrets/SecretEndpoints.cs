@@ -54,6 +54,7 @@ public static class SecretEndpoints
         string context,
         string environment,
         UpsertSecretRequest req,
+        HttpContext httpContext,
         DotVaultDbContext db,
         IKeyManagementProvider kms,
         SecretMemoryCache cache,
@@ -65,8 +66,10 @@ public static class SecretEndpoints
             return result.Error.ToProblemResult();
 
         var dto = result.Value.Response;
+        var relativeLocation =
+            $"/api/v1/contexts/{Uri.EscapeDataString(dto.Context)}/environments/{Uri.EscapeDataString(dto.Environment)}/secrets?path={Uri.EscapeDataString(dto.Path)}&key={Uri.EscapeDataString(dto.Key)}";
         return result.Value.Created
-            ? Results.Created($"/api/v1/contexts/{Uri.EscapeDataString(dto.Context)}/environments/{Uri.EscapeDataString(dto.Environment)}/secrets?path={Uri.EscapeDataString(dto.Path)}&key={Uri.EscapeDataString(dto.Key)}", dto)
+            ? Results.Created(ResultHttpExtensions.BuildLocation(httpContext, relativeLocation), dto)
             : Results.Ok(dto);
     }
 

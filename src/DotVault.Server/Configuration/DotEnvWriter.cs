@@ -21,7 +21,8 @@ public sealed record OnboardingEnvDocument(
     string? KmsPath,
     bool ForwardedHeadersEnabled,
     IReadOnlyList<string> KnownProxies,
-    IReadOnlyList<string> KnownNetworks);
+    IReadOnlyList<string> KnownNetworks,
+    string? PathBase = null);
 
 public static partial class DotEnvWriter
 {
@@ -90,6 +91,9 @@ public static partial class DotEnvWriter
 
         if (!string.IsNullOrWhiteSpace(doc.KmsPath))
             pairs.Add(("DOTVAULT_KMS_PATH", doc.KmsPath.Trim()));
+
+        if (!string.IsNullOrWhiteSpace(doc.PathBase))
+            pairs.Add(("DOTVAULT_PATH_BASE", doc.PathBase.Trim()));
 
         var err = AppendPairs(sb, pairs);
         return err ?? AppendForwardedHeaders(sb, doc);

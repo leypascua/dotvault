@@ -20,8 +20,17 @@ export class OnboardingApiError extends Error {
   }
 }
 
+export function resolveAppBasePath(pathname: string = window.location.pathname): string {
+  return pathname.replace(/\/onboarding(?:\/.*)?$/i, '').replace(/\/+$/, '');
+}
+
 export class OnboardingApiClient {
+  private readonly basePath: string;
   private setupToken = '';
+
+  constructor(basePath: string = resolveAppBasePath()) {
+    this.basePath = basePath.replace(/\/+$/, '');
+  }
 
   setSetupToken(token: string): void {
     this.setupToken = token.trim();
@@ -36,13 +45,13 @@ export class OnboardingApiClient {
   }
 
   async getStatus(): Promise<OnboardingStatusResponse> {
-    return this.request<OnboardingStatusResponse>('/api/onboarding/status', { method: 'GET' }, false);
+    return this.request<OnboardingStatusResponse>(`${this.basePath}/api/onboarding/status`, { method: 'GET' }, false);
   }
 
   async verifyToken(token: string): Promise<void> {
     this.setSetupToken(token);
     try {
-      await this.request<{ valid: boolean }>('/api/onboarding/verify-token', { method: 'POST' }, true);
+      await this.request<{ valid: boolean }>(`${this.basePath}/api/onboarding/verify-token`, { method: 'POST' }, true);
     } catch (err) {
       this.clearSetupToken();
       throw err;
@@ -51,7 +60,7 @@ export class OnboardingApiClient {
 
   async testDatabase(req: TestDatabaseRequest): Promise<TestDatabaseResponse> {
     return this.request<TestDatabaseResponse>(
-      '/api/onboarding/test-database',
+      `${this.basePath}/api/onboarding/test-database`,
       { method: 'POST', body: JSON.stringify(req) },
       true
     );
@@ -59,7 +68,7 @@ export class OnboardingApiClient {
 
   async testOAuth(req: TestOAuthRequest): Promise<TestOAuthResponse> {
     return this.request<TestOAuthResponse>(
-      '/api/onboarding/test-oauth',
+      `${this.basePath}/api/onboarding/test-oauth`,
       { method: 'POST', body: JSON.stringify(req) },
       true
     );
@@ -67,7 +76,7 @@ export class OnboardingApiClient {
 
   async testClientCredentials(req: TestClientCredentialsRequest): Promise<TestClientCredentialsResponse> {
     return this.request<TestClientCredentialsResponse>(
-      '/api/onboarding/test-client-credentials',
+      `${this.basePath}/api/onboarding/test-client-credentials`,
       { method: 'POST', body: JSON.stringify(req) },
       true
     );
@@ -75,7 +84,7 @@ export class OnboardingApiClient {
 
   async complete(req: CompleteOnboardingRequest): Promise<CompleteOnboardingResponse> {
     return this.request<CompleteOnboardingResponse>(
-      '/api/onboarding/complete',
+      `${this.basePath}/api/onboarding/complete`,
       { method: 'POST', body: JSON.stringify(req) },
       true
     );
@@ -83,7 +92,7 @@ export class OnboardingApiClient {
 
   async checkHealth(): Promise<string | null> {
     try {
-      const response = await fetch('/health', { cache: 'no-store' });
+      const response = await fetch(`${this.basePath}/health`, { cache: 'no-store' });
       if (!response.ok) return null;
       const body = (await response.json()) as { status?: string };
       return body.status ?? null;

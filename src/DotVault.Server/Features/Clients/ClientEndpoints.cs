@@ -11,7 +11,7 @@ public static class ClientEndpoints
         var group = app.MapGroup("/api/v1/contexts/{context}/clients")
             .RequireAuthorization(OAuthSetup.AdminPolicyName);
 
-        group.MapPost("/", async (string context, UpsertClientRequest req, DotVaultDbContext db, TimeProvider clock, CancellationToken ct) =>
+        group.MapPost("/", async (string context, UpsertClientRequest req, HttpContext httpContext, DotVaultDbContext db, TimeProvider clock, CancellationToken ct) =>
         {
             var result = await ClientHandlers.UpsertClientAsync(context, req, db, clock, ct);
             if (result.IsFailure)
@@ -19,7 +19,9 @@ public static class ClientEndpoints
 
             var dto = result.Value.Client;
             return result.Value.Created
-                ? Results.Created($"/api/v1/contexts/{Uri.EscapeDataString(context)}/clients/{Uri.EscapeDataString(dto.ClientId)}", dto)
+                ? Results.Created(
+                    ResultHttpExtensions.BuildLocation(httpContext, $"/api/v1/contexts/{Uri.EscapeDataString(context)}/clients/{Uri.EscapeDataString(dto.ClientId)}"),
+                    dto)
                 : Results.Ok(dto);
         });
 

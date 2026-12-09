@@ -123,7 +123,8 @@ public sealed record OnboardingAdvancedInput(
     int CacheSecretTtlMinutes = 15,
     int KmsKekLifetimeDays = 90,
     string? KmsPath = null,
-    OnboardingForwardedHeadersInput? ForwardedHeaders = null);
+    OnboardingForwardedHeadersInput? ForwardedHeaders = null,
+    string? PathBase = null);
 
 public sealed record CompleteOnboardingRequest(
     OnboardingDatabaseInput Database,

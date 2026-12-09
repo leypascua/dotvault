@@ -1,4 +1,4 @@
-import { OnboardingApiClient, OnboardingApiError } from '../api';
+import { OnboardingApiClient, OnboardingApiError, resolveAppBasePath } from '../api';
 import {
   clear,
   createCopySnippetBox,
@@ -202,6 +202,10 @@ function buildSummaryGrid(state: WizardState): HTMLElement {
     ['Cache TTL / KEK Days', `${state.cacheSecretTtlMinutes}m / ${state.kmsKekLifetimeDays}d`],
   ];
 
+  if (state.pathBase.trim()) {
+    rows.push(['Sub-Path Base', state.pathBase.trim()]);
+  }
+
   for (const [key, val] of rows) {
     summary.append(el('div', 'dv-summary-key', key), el('div', 'dv-mono', val));
   }
@@ -250,7 +254,8 @@ function renderRestartProgress(
   renderExecutionSteps(stepsBox, steps);
   root.appendChild(stepsBox);
 
-  const snippet = buildQuickStartSnippet(state, window.location.origin);
+  const endpointBase = `${window.location.origin}${resolveAppBasePath()}`;
+  const snippet = buildQuickStartSnippet(state, endpointBase);
   if (snippet) {
     root.appendChild(createCopySnippetBox('Quick Start: DotVault.Client Environment Variables', snippet));
   }

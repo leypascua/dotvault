@@ -87,12 +87,16 @@ export function renderOAuthStep(
   const cacheTtlInput = makeNumberInput(state.cacheSecretTtlMinutes, 1, 1440);
   const kekDaysInput = makeNumberInput(state.kmsKekLifetimeDays, 1, 3650);
   const kmsPathInput = makeTextInput(state.kmsPath, 'Leave blank to default to configuration directory', false);
+  const pathBaseInput = makeTextInput(state.pathBase, 'Optional (e.g. /DotVault for sub-path reverse proxies)', false);
 
   const fhCheckbox = el('input');
   fhCheckbox.type = 'checkbox';
   fhCheckbox.checked = state.forwardedHeadersEnabled;
   const fhLabel = el('label', 'checkbox');
-  fhLabel.append(fhCheckbox, document.createTextNode(' Trust X-Forwarded-For / X-Forwarded-Proto from known proxies'));
+  fhLabel.append(
+    fhCheckbox,
+    document.createTextNode(' Trust X-Forwarded-For / X-Forwarded-Proto / X-Forwarded-Prefix from known proxies')
+  );
 
   const proxiesInput = makeTextInput(state.knownProxiesText, '10.0.0.1, 127.0.0.1', false);
   const networksInput = makeTextInput(state.knownNetworksText, '10.0.0.0/8, 172.16.0.0/12', false);
@@ -101,6 +105,11 @@ export function renderOAuthStep(
     createField('Secret Cache TTL (minutes)', cacheTtlInput, 'Range: 1–1440.'),
     createField('KEK Rotation Lifetime (days)', kekDaysInput, 'Default: 90 days.'),
     createField('KMS Storage Path (optional)', kmsPathInput),
+    createField(
+      'Sub-Path Base (optional)',
+      pathBaseInput,
+      'Only needed when a reverse proxy forwards a path prefix (e.g. /DotVault) without stripping it. IIS virtual applications set this automatically.'
+    ),
     el('div', 'field', undefined),
     fhLabel,
     createField('Known Proxies (comma-separated IPs)', proxiesInput),
@@ -129,6 +138,7 @@ export function renderOAuthStep(
     state.cacheSecretTtlMinutes = Number.parseInt(cacheTtlInput.value, 10) || 15;
     state.kmsKekLifetimeDays = Number.parseInt(kekDaysInput.value, 10) || 90;
     state.kmsPath = kmsPathInput.value.trim();
+    state.pathBase = pathBaseInput.value.trim();
     state.forwardedHeadersEnabled = fhCheckbox.checked;
     state.knownProxiesText = proxiesInput.value.trim();
     state.knownNetworksText = networksInput.value.trim();

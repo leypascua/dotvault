@@ -16,9 +16,9 @@ public static class AdminClientEndpoints
         group.MapGet("/", async (DotVaultDbContext db, CancellationToken ct) =>
             (await AdminClientHandlers.ListAsync(db, ct)).ToHttpResult());
 
-        group.MapPost("/", async (CreateAdminClientRequest req, DotVaultDbContext db, TimeProvider clock, CancellationToken ct) =>
+        group.MapPost("/", async (CreateAdminClientRequest req, HttpContext httpContext, DotVaultDbContext db, TimeProvider clock, CancellationToken ct) =>
             (await AdminClientHandlers.CreateAsync(req, db, clock, ct))
-                .ToCreatedHttpResult(dto => $"/api/v1/admin-clients/{Uri.EscapeDataString(dto.ClientId)}"));
+                .ToCreatedHttpResult(httpContext, dto => $"/api/v1/admin-clients/{Uri.EscapeDataString(dto.ClientId)}"));
 
         group.MapPut("/{clientId}", async (string clientId, UpdateAdminClientRequest req, DotVaultDbContext db, TimeProvider clock, CancellationToken ct) =>
             (await AdminClientHandlers.UpdateAsync(clientId, req, db, clock, ct)).ToHttpResult());

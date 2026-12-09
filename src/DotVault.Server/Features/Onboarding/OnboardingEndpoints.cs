@@ -31,7 +31,8 @@ public static class OnboardingHostSetup
 
     public static IServiceCollection AddDotVaultOnboarding(
         this IServiceCollection services,
-        DotVaultBootstrapContext bootstrapContext)
+        DotVaultBootstrapContext bootstrapContext,
+        OnboardingHostingConfig? hosting = null)
     {
         services.AddSingleton(bootstrapContext);
         services.AddSingleton(TimeProvider.System);
@@ -45,32 +46,43 @@ public static class OnboardingHostSetup
         services.AddScoped<OnboardingClientCredentialTester>();
         services.AddScoped<OnboardingCompletionService>();
         services.AddProblemDetails();
+
+        if (hosting?.ForwardedHeaders.Enabled == true)
+        {
+            services.AddOptions<ForwardedHeadersOptions>()
+                .Configure(opts => OAuthSetup.ConfigureForwardedHeaders(opts, hosting.ForwardedHeaders));
+        }
+
         return services;
     }
 
-    public static WebApplication MapDotVaultOnboarding(this WebApplication app)
+    public static WebApplication MapDotVaultOnboarding(this WebApplication app, string? configuredPathBase = null)
     {
-        LogOnboardingStartupBanner(app);
+        LogOnboardingStartupBanner(app, configuredPathBase);
         ConfigureOnboardingStaticFiles(app);
+        app.UseRouting();
         MapOnboardingRoutes(app);
         return app;
     }
 
-    private static void LogOnboardingStartupBanner(WebApplication app)
+    private static void LogOnboardingStartupBanner(WebApplication app, string? configuredPathBase)
     {
         var tokenStore = app.Services.GetRequiredService<OnboardingTokenStore>();
         var logger = app.Services.GetRequiredService<ILoggerFactory>().CreateLogger("DotVault.Onboarding");
+        var onboardingPath = $"{configuredPathBase ?? string.Empty}/onboarding/";
 
         if (tokenStore.TokenFilePath is not null)
         {
             logger.LogWarning(
-                "DotVault.Server started in ONBOARDING mode. Open /onboarding/ and provide the one-time setup token stored at: {TokenFilePath}",
+                "DotVault.Server started in ONBOARDING mode. Open {OnboardingPath} and provide the one-time setup token stored at: {TokenFilePath}",
+                onboardingPath,
                 tokenStore.TokenFilePath);
             return;
         }
 
         logger.LogWarning(
-            "DotVault.Server started in ONBOARDING mode using setup token from environment variable {EnvVarName}.",
+            "DotVault.Server started in ONBOARDING mode ({OnboardingPath}) using setup token from environment variable {EnvVarName}.",
+            onboardingPath,
             OnboardingTokenStore.TokenEnvVarName);
     }
 
@@ -107,7 +119,7 @@ public static class OnboardingHostSetup
 
     private static void MapOnboardingRoutes(WebApplication app)
     {
-        app.MapGet("/", () => Results.Redirect("/onboarding/"));
+        app.MapGet("/", (HttpContext ctx) => Results.Redirect($"{ctx.Request.PathBase.ToUriComponent()}/onboarding/"));
         app.MapGet("/health", () => Results.Ok(new { status = "Onboarding" }));
         app.MapGet("/api/onboarding/status", BuildStatusResult);
 

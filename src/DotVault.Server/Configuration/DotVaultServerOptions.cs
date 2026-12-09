@@ -9,6 +9,7 @@ public sealed class DotVaultServerOptions
 {
     public const string SectionName = "DotVault:Server";
 
+    public string? PathBase { get; set; }
     public DatabaseOptions Database { get; set; } = new();
     public CacheOptions Cache { get; set; } = new();
     public AuthOptions Auth { get; set; } = new();
@@ -63,11 +64,19 @@ public sealed class DotVaultServerOptionsValidator(IConfiguration configuration)
     public ValidateOptionsResult Validate(string? name, DotVaultServerOptions options)
     {
         var failures = new List<string>();
+        ValidatePathBase(options.PathBase, failures);
         ValidateDatabase(options.Database, failures);
         ValidateCache(options.Cache, failures);
         ValidateOAuth(options.Auth.OAuth, failures);
         ValidateKeyManagement(options.KeyManagement, failures);
         return failures.Count == 0 ? ValidateOptionsResult.Success : ValidateOptionsResult.Fail(failures);
+    }
+
+    private static void ValidatePathBase(string? pathBase, List<string> failures)
+    {
+        var normalized = SubPathHostingHelper.NormalizePathBase(pathBase);
+        if (normalized.IsFailure)
+            failures.Add($"DotVault:Server:PathBase is invalid: {normalized.Error.Message}");
     }
 
     private void ValidateDatabase(DatabaseOptions database, List<string> failures)

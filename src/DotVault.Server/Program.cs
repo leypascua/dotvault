@@ -26,9 +26,11 @@ app.Run();
 
 static WebApplication BuildOnboardingApp(WebApplicationBuilder builder, DotVaultBootstrapContext bootstrapContext)
 {
-    builder.Services.AddDotVaultOnboarding(bootstrapContext);
+    var hosting = SubPathHostingHelper.ResolveForOnboarding(builder.Configuration);
+    builder.Services.AddDotVaultOnboarding(bootstrapContext, hosting);
     var app = builder.Build();
-    return app.MapDotVaultOnboarding();
+    app.UseDotVaultProxyAndPathBase(hosting.ForwardedHeaders, hosting.PathBase);
+    return app.MapDotVaultOnboarding(hosting.PathBase);
 }
 
 static WebApplication BuildNormalApp(WebApplicationBuilder builder, string configDir)
@@ -48,9 +50,10 @@ static WebApplication BuildNormalApp(WebApplicationBuilder builder, string confi
         .AddProblemDetails();
 
     var app = builder.Build();
-    var forwardedConfig = app.Services.GetRequiredService<IOptions<DotVaultServerOptions>>().Value.Auth.ForwardedHeaders;
-    if (forwardedConfig.Enabled)
-        app.UseForwardedHeaders();
+    var serverOptions = app.Services.GetRequiredService<IOptions<DotVaultServerOptions>>().Value;
+    var pathBase = SubPathHostingHelper.ResolveNormalPathBase(serverOptions, builder.Configuration);
+    app.UseDotVaultProxyAndPathBase(serverOptions.Auth.ForwardedHeaders, pathBase);
+    app.UseRouting();
 
     app.UseAuthentication();
     app.UseAuthorization();
