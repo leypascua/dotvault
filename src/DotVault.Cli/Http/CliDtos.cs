@@ -36,8 +36,8 @@ public sealed record UpsertClientResultDto(ContextClientDto Client, bool Created
 
 public sealed record BulkPushSecretsRequestDto(Dictionary<string, Dictionary<string, string>> Secrets);
 
-public sealed record BulkPushItemDto(string Path, string Key, int Version);
+public sealed record BulkPushItemDto(string Path, string Key, int Version, string? Status = null);
 
-public sealed record BulkPushSecretsResponseDto(int UpdatedCount, IReadOnlyList<BulkPushItemDto> Items);
+public sealed record BulkPushSecretsResponseDto(int UpdatedCount, int UnchangedCount, IReadOnlyList<BulkPushItemDto> Items);
 
 public sealed record OAuthTokenResult(string AccessToken, string TokenType, int ExpiresInSeconds);

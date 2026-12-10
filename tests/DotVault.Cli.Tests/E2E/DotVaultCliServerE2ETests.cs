@@ -272,6 +272,97 @@ public sealed class DotVaultCliServerE2ETests : IAsyncLifetime
         Assert.Contains("SecretDeleted", conflictPush.StdErr, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public async Task SecretsPush_SkipsUnchangedSecretsAndUpdatesOnlyModifiedEntries()
+    {
+        var cliConfigDir = Path.Combine(_tempDir, ".dotvault-idempotent-push");
+        var envVars = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);
+        var recordedHostEnv = new List<(string Name, string Value, EnvironmentVariableTarget Target)>();
+        using var routerHandler = new MultiServerBridgeHandler([_stagingServer, _prodServer]);
+        using var httpClient = new HttpClient(routerHandler);
+
+        var setProd = await RunCliAsync(cliConfigDir, httpClient, envVars, recordedHostEnv,
+            "profile", "set", "prod",
+            "--endpoint", _prodServer.PublicBaseUrl,
+            "--token-url", _prodServer.TokenUrl,
+            "--client-id", _prodServer.AdminClientId,
+            "--client-secret", _prodServer.AdminClientSecret,
+            "--default");
+        Assert.Equal(0, setProd.ExitCode);
+
+        var initCtx = await RunCliAsync(cliConfigDir, httpClient, envVars, recordedHostEnv, "context", "init", "Orders.Api");
+        Assert.Equal(0, initCtx.ExitCode);
+
+        var secretsFile = Path.Combine(_tempDir, "orders.secrets.json");
+        const string stableSecret = "SuperStableSecret_001!";
+        const string initialToken = "InitialTokenValue_001!";
+        const string updatedToken = "UpdatedTokenValue_002!";
+        File.WriteAllText(secretsFile, $$"""
+            {
+              "context": "Orders.Api",
+              "secrets": {
+                "/": {
+                  "STABLE_KEY": "{{stableSecret}}",
+                  "ROTATING_TOKEN": "{{initialToken}}"
+                }
+              }
+            }
+            """);
+
+        // 1. Initial push creates both secrets at v1
+        var firstPush = await RunCliAsync(cliConfigDir, httpClient, envVars, recordedHostEnv,
+            "secrets", "push", secretsFile, "--env", "Production");
+        Assert.Equal(0, firstPush.ExitCode);
+        Assert.Contains("Pushed 2 secret(s)", firstPush.StdOut, StringComparison.Ordinal);
+        Assert.Contains("Created", firstPush.StdOut, StringComparison.Ordinal);
+
+        // 2. Identical re-push creates 0 new versions (table and JSON modes)
+        var secondPush = await RunCliAsync(cliConfigDir, httpClient, envVars, recordedHostEnv,
+            "secrets", "push", secretsFile, "--env", "Production");
+        Assert.Equal(0, secondPush.ExitCode);
+        Assert.Contains("No changes detected; 2 secret(s) already up to date", secondPush.StdOut, StringComparison.Ordinal);
+        Assert.Contains("Unchanged", secondPush.StdOut, StringComparison.Ordinal);
+
+        var secondPushJson = await RunCliAsync(cliConfigDir, httpClient, envVars, recordedHostEnv,
+            "secrets", "push", secretsFile, "--env", "Production", "--json");
+        Assert.Equal(0, secondPushJson.ExitCode);
+        using (var doc = JsonDocument.Parse(secondPushJson.StdOut))
+        {
+            Assert.Equal(0, doc.RootElement.GetProperty("updatedCount").GetInt32());
+            Assert.Equal(2, doc.RootElement.GetProperty("unchangedCount").GetInt32());
+        }
+
+        // 3. Updating only ROTATING_TOKEN bumps it to v2 while STABLE_KEY remains at v1
+        File.WriteAllText(secretsFile, $$"""
+            {
+              "context": "Orders.Api",
+              "secrets": {
+                "/": {
+                  "STABLE_KEY": "{{stableSecret}}",
+                  "ROTATING_TOKEN": "{{updatedToken}}"
+                }
+              }
+            }
+            """);
+
+        var thirdPush = await RunCliAsync(cliConfigDir, httpClient, envVars, recordedHostEnv,
+            "secrets", "push", secretsFile, "--env", "Production");
+        Assert.Equal(0, thirdPush.ExitCode);
+        Assert.Contains("Pushed 1 secret(s) (1 unchanged)", thirdPush.StdOut, StringComparison.Ordinal);
+        Assert.Contains("Updated", thirdPush.StdOut, StringComparison.Ordinal);
+        Assert.Contains("Unchanged", thirdPush.StdOut, StringComparison.Ordinal);
+        Assert.DoesNotContain(stableSecret, thirdPush.StdOut, StringComparison.Ordinal);
+        Assert.DoesNotContain(updatedToken, thirdPush.StdOut, StringComparison.Ordinal);
+
+        using var admin = _prodServer.CreateAuthenticatedAdminClient();
+        var stableVersions = await admin.GetFromJsonAsync<SecretVersionsResponse>(
+            "/api/v1/contexts/Orders.Api/environments/Production/secrets/versions?path=/&key=STABLE_KEY");
+        var rotatingVersions = await admin.GetFromJsonAsync<SecretVersionsResponse>(
+            "/api/v1/contexts/Orders.Api/environments/Production/secrets/versions?path=/&key=ROTATING_TOKEN");
+        Assert.Single(stableVersions!.Versions);
+        Assert.Equal(2, rotatingVersions!.Versions.Count);
+    }
+
     private static Task<CliRunResult> RunCliAsync(
         string configDir,
         HttpClient httpClient,

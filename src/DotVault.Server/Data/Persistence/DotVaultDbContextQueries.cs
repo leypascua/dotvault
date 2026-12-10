@@ -131,6 +131,14 @@ public static class DotVaultDbContextQueries
             x.Path == path &&
             x.Key == key, ct);
 
+    public static Task<SecretVersion?> FindSecretVersionAsync(
+        this DotVaultDbContext db,
+        Guid secretId,
+        int version,
+        CancellationToken ct = default) =>
+        db.SecretVersions.AsNoTracking()
+            .FirstOrDefaultAsync(v => v.SecretId == secretId && v.Version == version, ct);
+
     public static Task<Secret?> FindSecretWithVersionsAsync(
         this DotVaultDbContext db,
         Guid contextId,

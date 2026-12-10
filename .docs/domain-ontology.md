@@ -42,7 +42,9 @@ VaultContext (e.g., "GreeNova.OpsBackend")
    │ PUT /secrets or POST /secrets/bulk
    ▼
 [Active (CurrentVersion = 1..N, DeletedAtUtc = null)] ◄──┐
-   │ PUT /secrets -> increments CurrentVersion (N+1)     │
+   │ PUT /secrets or POST /secrets/bulk:                 │
+   │  - value changed or KEK rotated/expired -> N+1      │
+   │  - value unchanged & active KEK valid -> no-op (N)  │
    │ DELETE /secrets (soft-delete)                       │ POST /secrets/recover
    ▼                                                     │
 [SoftDeleted (DeletedAtUtc != null)] ────────────────────┘

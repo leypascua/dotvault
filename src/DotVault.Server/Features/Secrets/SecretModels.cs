@@ -1,5 +1,14 @@
 namespace DotVault.Server.Features.Secrets;
 
+public static class SecretWriteStatuses
+{
+    public const string Created = "Created";
+    public const string Updated = "Updated";
+    public const string Rotated = "Rotated";
+    public const string Unchanged = "Unchanged";
+    public const string Recovered = "Recovered";
+}
+
 public sealed record UpsertSecretRequest(string Path, string Key, string Value);
 
 public sealed record SecretWriteResponse(
@@ -8,15 +17,19 @@ public sealed record SecretWriteResponse(
     string Path,
     string Key,
     int Version,
-    DateTimeOffset CreatedAtUtc);
+    DateTimeOffset CreatedAtUtc,
+    string Status);
 
-public sealed record UpsertSecretOutcome(SecretWriteResponse Response, bool Created);
+public sealed record UpsertSecretOutcome(SecretWriteResponse Response, bool Created)
+{
+    public bool Changed => !string.Equals(Response.Status, SecretWriteStatuses.Unchanged, StringComparison.Ordinal);
+}
 
 public sealed record BulkPushSecretsRequest(Dictionary<string, Dictionary<string, string>> Secrets);
 
-public sealed record BulkPushItemDto(string Path, string Key, int Version);
+public sealed record BulkPushItemDto(string Path, string Key, int Version, string Status);
 
-public sealed record BulkPushSecretsResponse(int UpdatedCount, IReadOnlyList<BulkPushItemDto> Items);
+public sealed record BulkPushSecretsResponse(int UpdatedCount, int UnchangedCount, IReadOnlyList<BulkPushItemDto> Items);
 
 public sealed record RecoverSecretRequest(string Path, string Key);
 

@@ -99,10 +99,34 @@ public sealed class SecretsPushCommand(ConnectionConfigResolver resolver, DotVau
         }
 
         output.Info("Target: {0}", config.DescribeTarget());
+        WritePushSummary(output, parsed, response);
+        var rows = response.Items
+            .Select(i => new[] { i.Path, i.Key, $"v{i.Version}", i.Status ?? "Updated" })
+            .ToList();
+        OutputFormatter.WriteTable(output, ["PATH", "KEY", "VERSION", "STATUS"], rows);
+    }
+
+    private static void WritePushSummary(
+        IConsoleOutput output,
+        ParsedSecretsPush parsed,
+        BulkPushSecretsResponseDto response)
+    {
+        if (response.UpdatedCount == 0)
+        {
+            output.Info("No changes detected; {0} secret(s) already up to date in context '{1}' ({2}).",
+                response.UnchangedCount, parsed.Context, parsed.Environment);
+            return;
+        }
+
+        if (response.UnchangedCount > 0)
+        {
+            output.Success("Pushed {0} secret(s) ({1} unchanged) to context '{2}' ({3}).",
+                response.UpdatedCount, response.UnchangedCount, parsed.Context, parsed.Environment);
+            return;
+        }
+
         output.Success("Pushed {0} secret(s) to context '{1}' ({2}).",
             response.UpdatedCount, parsed.Context, parsed.Environment);
-        var rows = response.Items.Select(i => new[] { i.Path, i.Key, $"v{i.Version}" }).ToList();
-        OutputFormatter.WriteTable(output, ["PATH", "KEY", "VERSION"], rows);
     }
 
     private sealed class SecretsPushOptions : ConnectionOptionsBase

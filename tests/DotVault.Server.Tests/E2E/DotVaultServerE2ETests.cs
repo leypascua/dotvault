@@ -141,6 +141,109 @@ public sealed class DotVaultServerE2ETests : IClassFixture<DotVaultTestFactory>
     }
 
     [Fact]
+    public async Task IdempotentUpsertAndBulkPush_SkipsUnchangedUnderActiveKek_AndCreatesNewVersionWhenKekExpires()
+    {
+        await _factory.EnsureDatabaseMigratedAsync();
+        using var client = CreateAdminClient();
+        var ctxName = "IdempotentPush." + Guid.NewGuid().ToString("N")[..8];
+        await client.PostAsJsonAsync("/api/v1/contexts", new CreateContextRequest(ctxName, null));
+
+        // 1. Initial PUT creates v1; identical PUT under active KEK is a no-op (stays v1)
+        var createResp = await client.PutAsJsonAsync($"/api/v1/contexts/{ctxName}/environments/Production/secrets",
+            new UpsertSecretRequest("/", "API_URL", "https://same.example"));
+        Assert.Equal(HttpStatusCode.Created, createResp.StatusCode);
+        var created = await createResp.Content.ReadFromJsonAsync<SecretWriteResponse>();
+        Assert.Equal(1, created!.Version);
+        Assert.Equal(SecretWriteStatuses.Created, created.Status);
+
+        var repeatPut = await client.PutAsJsonAsync($"/api/v1/contexts/{ctxName}/environments/Production/secrets",
+            new UpsertSecretRequest("/", "API_URL", "https://same.example"));
+        Assert.Equal(HttpStatusCode.OK, repeatPut.StatusCode);
+        var unchangedPut = await repeatPut.Content.ReadFromJsonAsync<SecretWriteResponse>();
+        Assert.Equal(1, unchangedPut!.Version);
+        Assert.Equal(SecretWriteStatuses.Unchanged, unchangedPut.Status);
+
+        var versionsAfterNoop = await client.GetFromJsonAsync<SecretVersionsResponse>(
+            $"/api/v1/contexts/{ctxName}/environments/Production/secrets/versions?path=/&key=API_URL");
+        Assert.Single(versionsAfterNoop!.Versions);
+        var initialKekId = versionsAfterNoop.Versions[0].KekId;
+
+        // 2. Bulk push with 1 unchanged + 1 new secret only writes the new secret
+        var bulkMixed = await client.PostAsJsonAsync($"/api/v1/contexts/{ctxName}/environments/Production/secrets/bulk",
+            new BulkPushSecretsRequest(new()
+            {
+                ["/"] = new() { ["API_URL"] = "https://same.example", ["DB_PASS"] = "initial-pass" }
+            }));
+        Assert.Equal(HttpStatusCode.OK, bulkMixed.StatusCode);
+        var mixedDto = await bulkMixed.Content.ReadFromJsonAsync<BulkPushSecretsResponse>();
+        Assert.Equal(1, mixedDto!.UpdatedCount);
+        Assert.Equal(1, mixedDto.UnchangedCount);
+        Assert.Contains(mixedDto.Items, i => i.Key == "API_URL" && i.Version == 1 && i.Status == SecretWriteStatuses.Unchanged);
+        Assert.Contains(mixedDto.Items, i => i.Key == "DB_PASS" && i.Version == 1 && i.Status == SecretWriteStatuses.Created);
+
+        // 3. Bulk push with all unchanged secrets writes 0 versions
+        var bulkNoop = await client.PostAsJsonAsync($"/api/v1/contexts/{ctxName}/environments/Production/secrets/bulk",
+            new BulkPushSecretsRequest(new()
+            {
+                ["/"] = new() { ["API_URL"] = "https://same.example", ["DB_PASS"] = "initial-pass" }
+            }));
+        var noopDto = await bulkNoop.Content.ReadFromJsonAsync<BulkPushSecretsResponse>();
+        Assert.Equal(0, noopDto!.UpdatedCount);
+        Assert.Equal(2, noopDto.UnchangedCount);
+
+        // 4. Bulk push modifying only API_URL bumps API_URL to v2 and leaves DB_PASS at v1
+        var bulkPartial = await client.PostAsJsonAsync($"/api/v1/contexts/{ctxName}/environments/Production/secrets/bulk",
+            new BulkPushSecretsRequest(new()
+            {
+                ["/"] = new() { ["API_URL"] = "https://changed.example", ["DB_PASS"] = "initial-pass" }
+            }));
+        var partialDto = await bulkPartial.Content.ReadFromJsonAsync<BulkPushSecretsResponse>();
+        Assert.Equal(1, partialDto!.UpdatedCount);
+        Assert.Equal(1, partialDto.UnchangedCount);
+        Assert.Contains(partialDto.Items, i => i.Key == "API_URL" && i.Version == 2 && i.Status == SecretWriteStatuses.Updated);
+        Assert.Contains(partialDto.Items, i => i.Key == "DB_PASS" && i.Version == 1 && i.Status == SecretWriteStatuses.Unchanged);
+
+        // 5. Advance clock past 90-day KEK lifetime: identical PUT inserts a new version under the new KEK
+        _factory.Clock.Advance(TimeSpan.FromDays(91));
+        SetBearer(client, _factory.Oidc.MintToken(_factory.Clock, roles: ["dotvault.admin"], azp: "admin-cli"));
+
+        var rotatedPutResp = await client.PutAsJsonAsync($"/api/v1/contexts/{ctxName}/environments/Production/secrets",
+            new UpsertSecretRequest("/", "API_URL", "https://changed.example"));
+        Assert.Equal(HttpStatusCode.OK, rotatedPutResp.StatusCode);
+        var rotatedPut = await rotatedPutResp.Content.ReadFromJsonAsync<SecretWriteResponse>();
+        Assert.Equal(3, rotatedPut!.Version);
+        Assert.Equal(SecretWriteStatuses.Rotated, rotatedPut.Status);
+
+        var apiVersionsAfterRotation = await client.GetFromJsonAsync<SecretVersionsResponse>(
+            $"/api/v1/contexts/{ctxName}/environments/Production/secrets/versions?path=/&key=API_URL");
+        Assert.Equal(3, apiVersionsAfterRotation!.Versions.Count);
+        var rotatedKekId = apiVersionsAfterRotation.Versions[2].KekId;
+        Assert.NotEqual(initialKekId, rotatedKekId);
+
+        // 6. Bulk push with identical values: API_URL is already on the new KEK (Unchanged), DB_PASS is on expired KEK (Rotated -> v2)
+        var bulkAfterRotation = await client.PostAsJsonAsync($"/api/v1/contexts/{ctxName}/environments/Production/secrets/bulk",
+            new BulkPushSecretsRequest(new()
+            {
+                ["/"] = new() { ["API_URL"] = "https://changed.example", ["DB_PASS"] = "initial-pass" }
+            }));
+        var rotatedBulkDto = await bulkAfterRotation.Content.ReadFromJsonAsync<BulkPushSecretsResponse>();
+        Assert.Equal(1, rotatedBulkDto!.UpdatedCount);
+        Assert.Equal(1, rotatedBulkDto.UnchangedCount);
+        Assert.Contains(rotatedBulkDto.Items, i => i.Key == "API_URL" && i.Version == 3 && i.Status == SecretWriteStatuses.Unchanged);
+        Assert.Contains(rotatedBulkDto.Items, i => i.Key == "DB_PASS" && i.Version == 2 && i.Status == SecretWriteStatuses.Rotated);
+
+        var dbVersionsAfterRotation = await client.GetFromJsonAsync<SecretVersionsResponse>(
+            $"/api/v1/contexts/{ctxName}/environments/Production/secrets/versions?path=/&key=DB_PASS");
+        Assert.Equal(2, dbVersionsAfterRotation!.Versions.Count);
+        Assert.Equal(rotatedKekId, dbVersionsAfterRotation.Versions[1].KekId);
+
+        var dbValue = await client.GetFromJsonAsync<SecretValueResponse>(
+            $"/api/v1/contexts/{ctxName}/environments/Production/secrets?path=/&key=DB_PASS");
+        Assert.Equal("initial-pass", dbValue!.Value);
+        Assert.Equal(2, dbValue.Version);
+    }
+
+    [Fact]
     public async Task DpapiKekRotationAndCaching_LazilyRewrapsDekAfter90DaysAndInvalidatesOnWrite()
     {
         await _factory.EnsureDatabaseMigratedAsync();
