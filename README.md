@@ -230,7 +230,7 @@ dotvault context list --profile staging
 dotvault clients add --context GreeNova.OpsBackend --client ops-backend --ip "10.0.0.5,192.168.1.0/24" --profile staging
 dotvault context show GreeNova.OpsBackend --profile staging
 
-# 3. Push secrets from secrets.json or .env (--dry-run validates without sending or printing values)
+# 3. Push secrets from secrets.json (copy secrets.json.example as a template) or .env (--dry-run validates without sending or printing values)
 dotvault secrets push .\secrets.json --env Staging --dry-run
 dotvault secrets push .\secrets.json --env Staging --profile staging
 
