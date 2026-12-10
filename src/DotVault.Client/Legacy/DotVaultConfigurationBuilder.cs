@@ -1,6 +1,7 @@
 #if NETFRAMEWORK
 using System.Collections.Specialized;
 using System.Configuration;
+using System.Xml;
 using DotVault.Client.Internal;
 using DotVault.Client.Legacy;
 using DotVault.Client.Secrets;
@@ -9,6 +10,8 @@ namespace DotVault.Client;
 
 public class DotVaultConfigurationBuilder : ConfigurationBuilder
 {
+    private const string ConfigBuildersAttributeName = "configBuilders";
+
     private string _context = string.Empty;
     private string? _environment;
     private string _path = "/";
@@ -32,22 +35,140 @@ public class DotVaultConfigurationBuilder : ConfigurationBuilder
         _optional = ParseOptionalFlag(config["optional"]);
     }
 
-    public override ConfigurationSection ProcessConfigurationSection(ConfigurationSection configSection)
+    public override XmlNode ProcessRawXml(XmlNode rawXml)
     {
-        if (configSection is not AppSettingsSection && configSection is not ConnectionStringsSection)
-            return configSection;
+        if (rawXml is null || !PlaceholderExpander.ContainsPlaceholder(rawXml.OuterXml) || !HasExpandablePlaceholders(rawXml))
+            return rawXml!;
 
         var secrets = FetchPathSecretsSafe();
         if (secrets is null)
-            return configSection;
+            return rawXml;
 
-        var lookup = BuildSecretLookup(secrets);
+        ExpandXmlNode(rawXml, BuildSecretLookup(secrets));
+        return rawXml;
+    }
+
+    public override ConfigurationSection ProcessConfigurationSection(ConfigurationSection configSection)
+    {
         if (configSection is AppSettingsSection appSettings)
-            ProcessAppSettings(appSettings, lookup);
-        else if (configSection is ConnectionStringsSection connectionStrings)
-            ProcessConnectionStrings(connectionStrings, lookup);
+            return ProcessAppSettingsSection(appSettings);
+
+        if (configSection is ConnectionStringsSection connectionStrings)
+            return ProcessConnectionStringsSection(connectionStrings);
 
         return configSection;
+    }
+
+    private ConfigurationSection ProcessAppSettingsSection(AppSettingsSection section)
+    {
+        if (!HasAppSettingsPlaceholders(section))
+            return section;
+
+        var secrets = FetchPathSecretsSafe();
+        if (secrets is null)
+            return section;
+
+        ProcessAppSettings(section, BuildSecretLookup(secrets));
+        return section;
+    }
+
+    private ConfigurationSection ProcessConnectionStringsSection(ConnectionStringsSection section)
+    {
+        if (section.ConnectionStrings.Count == 0)
+            return section;
+
+        var secrets = FetchPathSecretsSafe();
+        if (secrets is null)
+            return section;
+
+        ProcessConnectionStrings(section, BuildSecretLookup(secrets));
+        return section;
+    }
+
+    private static bool HasExpandablePlaceholders(XmlNode node)
+    {
+        if (node.NodeType is XmlNodeType.Text or XmlNodeType.CDATA)
+            return PlaceholderExpander.ContainsPlaceholder(node.Value);
+
+        if (node.NodeType is not (XmlNodeType.Element or XmlNodeType.Document or XmlNodeType.DocumentFragment))
+            return false;
+
+        if (HasAttributePlaceholder(node.Attributes))
+            return true;
+
+        foreach (XmlNode child in node.ChildNodes)
+        {
+            if (HasExpandablePlaceholders(child))
+                return true;
+        }
+
+        return false;
+    }
+
+    private static bool HasAttributePlaceholder(XmlAttributeCollection? attributes)
+    {
+        if (attributes is null)
+            return false;
+
+        foreach (XmlAttribute attr in attributes)
+        {
+            if (!IsSkippableAttribute(attr) && PlaceholderExpander.ContainsPlaceholder(attr.Value))
+                return true;
+        }
+
+        return false;
+    }
+
+    private void ExpandXmlNode(XmlNode node, SecretLookup lookup)
+    {
+        if (node.NodeType is XmlNodeType.Text or XmlNodeType.CDATA)
+        {
+            ExpandCharacterNode(node, lookup);
+            return;
+        }
+
+        if (node.NodeType is not (XmlNodeType.Element or XmlNodeType.Document or XmlNodeType.DocumentFragment))
+            return;
+
+        ExpandAttributes(node.Attributes, lookup);
+        foreach (XmlNode child in node.ChildNodes)
+            ExpandXmlNode(child, lookup);
+    }
+
+    private void ExpandAttributes(XmlAttributeCollection? attributes, SecretLookup lookup)
+    {
+        if (attributes is null)
+            return;
+
+        foreach (XmlAttribute attr in attributes)
+        {
+            if (IsSkippableAttribute(attr) || !PlaceholderExpander.ContainsPlaceholder(attr.Value))
+                continue;
+
+            attr.Value = ExpandOrThrow(attr.Value, lookup);
+        }
+    }
+
+    private void ExpandCharacterNode(XmlNode node, SecretLookup lookup)
+    {
+        if (!PlaceholderExpander.ContainsPlaceholder(node.Value))
+            return;
+
+        node.Value = ExpandOrThrow(node.Value!, lookup);
+    }
+
+    private static bool IsSkippableAttribute(XmlAttribute attr) =>
+        string.Equals(attr.Name, ConfigBuildersAttributeName, StringComparison.OrdinalIgnoreCase);
+
+    private static bool HasAppSettingsPlaceholders(AppSettingsSection section)
+    {
+        foreach (KeyValueConfigurationElement item in section.Settings)
+        {
+            if (PlaceholderExpander.ContainsPlaceholder(item.Value))
+                return true;
+        }
+
+        return false;
     }
 
     private IReadOnlyList<DotVaultSecret>? FetchPathSecretsSafe()
