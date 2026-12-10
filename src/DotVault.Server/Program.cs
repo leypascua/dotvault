@@ -1,3 +1,4 @@
+using DotVault.Cli.Core;
 using DotVault.KeyManagement;
 using DotVault.Server.Auth;
 using DotVault.Server.Caching;
@@ -10,6 +11,8 @@ using DotVault.Server.Features.Contexts;
 using DotVault.Server.Features.Onboarding;
 using DotVault.Server.Features.Secrets;
 using Microsoft.Extensions.Options;
+
+DevelopmentDotEnvBootstrap.LoadIfDebugDevelopment("DOTVAULT_SERVER_DEVELOPMENT_CONFIGURATION");
 
 if (ServerCliHost.IsCliInvocation(args))
     return await ServerCliHost.RunAsync(args);

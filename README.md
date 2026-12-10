@@ -47,6 +47,7 @@ dotnet test DotVault.slnx -c Release --no-build
 
 - Set `DOTVAULT_SERVER_{ENVIRONMENT}_CONFIGURATION` to override the directory containing `.env*` and `appsettings.*.json`.
 - Any `${VAR}` placeholder in configuration values is expanded at startup (`${VAR:-default}` supplies a fallback); unresolved placeholders without a default **fail fast** at startup.
+- **Local `dotnet run` (Debug + Development only):** When compiled in `Debug` and running in `Development` (`ASPNETCORE_ENVIRONMENT` or `DOTNET_ENVIRONMENT`, set automatically by `Properties/launchSettings.json` in both `DotVault.Server` and `DotVault.Cli`), both hosts walk up to `DotVault.slnx` and load `.env` / `.env.Development` from the repository root at lowest `.env` precedence before project/config `.env` files, without overwriting existing process environment variables. `Release` builds and non-`Development` environments never load repository-root `.env` files.
 
 ## Key Management Providers
 

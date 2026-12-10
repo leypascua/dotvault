@@ -18,4 +18,19 @@
     <PackageReference Include="System.Security.Cryptography.ProtectedData" Version="10.0.13" />
   </ItemGroup>
 
+  <Target Name="CopyProjectEnvironmentFiles"
+          AfterTargets="Build"
+          Condition="'$(Configuration)' == 'Debug'">
+    <ItemGroup>
+      <_DotVaultEnvironmentFiles Include="$(MSBuildProjectDirectory)\.env"
+                                 Condition="Exists('$(MSBuildProjectDirectory)\.env')" />
+      <_DotVaultEnvironmentFiles Include="$(MSBuildProjectDirectory)\.env.Development"
+                                 Condition="Exists('$(MSBuildProjectDirectory)\.env.Development')" />
+    </ItemGroup>
+    <Copy SourceFiles="@(_DotVaultEnvironmentFiles)"
+          DestinationFolder="$(TargetDir)"
+          SkipUnchangedFiles="true"
+          Condition="'@(_DotVaultEnvironmentFiles)' != ''" />
+  </Target>
+
 </Project>
