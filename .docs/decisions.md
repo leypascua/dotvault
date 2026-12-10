@@ -41,7 +41,7 @@ Records settled design decisions, their rationale, and their consequences. Add a
 
 ### ADR-004: OAuth Admin Role Plus Per-Context Client ID and IP Allowlist
 - **Context:** Management actions (creating contexts, registering clients, pushing/deleting secrets) need administrative authority, while self-hosted runtime apps need tightly scoped read access to their own context from known hosts.
-- **Decision:** Validate all tokens via OIDC discovery/JWKS; require configurable `AdminRole` (default `dotvault.admin` from `RolesClaim`) for management; allow runtime reads for `AdminRole` OR a registered `(Context, ClientId)` (`azp` / `client_id`) whose caller IP matches `AllowedIpRanges`.
+- **Decision:** Validate all tokens via OIDC discovery/JWKS; require configurable `AdminRole` (default `dotvault.Admin` from `RolesClaim`) for management; allow runtime reads for `AdminRole` OR a registered `(Context, ClientId)` (`azp` / `client_id`) whose caller IP matches `AllowedIpRanges`.
 - **Consequences:** Enables fine-grained per-app runtime access without requiring per-context OAuth roles in the IdP. Requires careful `ForwardedHeaders` configuration behind reverse proxies.
 
 ### ADR-005: No Repository Pattern

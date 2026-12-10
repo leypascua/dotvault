@@ -72,6 +72,77 @@ $bytes = [byte[]]::new(32)
 [Convert]::ToBase64String($bytes)
 ```
 
+## OAuth / OIDC Setup
+
+All `/api/v1/*` endpoints require a signed **JWT** Bearer access token (`Authorization: Bearer <token>`). `DotVault.Server` validates tokens locally via OIDC discovery and JWKS (`MapInboundClaims = false`, so standard short JWT claim names are preserved); opaque access tokens are rejected.
+
+### Identity Provider Requirements
+
+- **OIDC Discovery & JWKS:** The discovery document (`/.well-known/openid-configuration`) and its `jwks_uri` must be reachable from `DotVault.Server` without authentication (and without HTTP redirects during onboarding validation). Advertising `token_endpoint` is recommended for onboarding credential tests.
+- **Signed JWT Access Tokens:** Access tokens must be signed with a public key published at `jwks_uri`.
+- **Client Credentials Flow:** `DotVault.Client` and `DotVault.Cli` request tokens using OAuth 2.0 `client_credentials` with `client_secret_post` form fields (`grant_type=client_credentials`, `client_id`, `client_secret`, and optional `scope`). Both also accept a pre-acquired Bearer token (and `DotVault.Client` accepts a custom token provider delegate).
+
+### Server Configuration
+
+Configure under `DotVault:Server:Auth:OAuth` in `appsettings.json` or via `.env` / environment variables:
+
+| Environment Variable | Config Path (`DotVault:Server:Auth:OAuth:*`) | Default | Description |
+|---|---|---|---|
+| `OAUTH_METADATA_ADDRESS` | `MetadataAddress` | *(required)* | Absolute URL to the OIDC discovery document (`/.well-known/openid-configuration`). |
+| `OAUTH_ISSUER` | `Issuer` | *(required)* | Exact expected JWT `iss` claim (including or omitting any trailing slash). |
+| `OAUTH_AUDIENCE` | `Audience` | `dotvault-server` | Expected JWT `aud` claim value. |
+| `OAUTH_ROLES_CLAIM` | `RolesClaim` | `roles` | JWT claim name carrying role(s) for role-based admin authorization. |
+| `OAUTH_ADMIN_ROLE` | `AdminRole` | `dotvault.Admin` | Exact role value (**case-sensitive**) granting full admin access. |
+| `OAUTH_CLIENT_ID_CLAIM` | `ClientIdClaim` | *(empty)* | Optional primary JWT claim name used to resolve the OAuth client ID before falling back to `azp` / `client_id`. |
+| `OAUTH_REQUIRE_HTTPS_METADATA` | `RequireHttpsMetadata` | `true` | Require HTTPS for discovery and JWKS endpoints. Keep `true` in production. |
+
+### Expected JWT Claims
+
+| Claim | Required | Validation / Resolution Rules |
+|---|---|---|
+| `iss` | Always | Must match `OAUTH_ISSUER` exactly. |
+| `aud` | Always | Must contain `OAUTH_AUDIENCE` (either as a string or inside an array). |
+| `exp` / `nbf` | Always | Standard JWT lifetime validation against server UTC time. |
+| Roles (`OAUTH_ROLES_CLAIM`, default `roles`) | Role-based Admins | Must contain `OAUTH_ADMIN_ROLE` (default `dotvault.Admin`, **case-sensitive**). Accepts a standard JSON array (`"roles": ["dotvault.Admin"]`), repeated claims, a single string value, or a JSON-encoded string array (`"[\"dotvault.Admin\"]"`). |
+| Client ID (`OAUTH_CLIENT_ID_CLAIM` -> `azp` -> `client_id`) | `AdminClient` & `ContextClient` | Resolved in order: configured `OAUTH_CLIENT_ID_CLAIM` (if set and non-empty), then `azp`, then `client_id`. Other claims (such as `appid` or `sub`) are **not** checked automatically—set `OAUTH_CLIENT_ID_CLAIM` explicitly if your IdP places the client ID there. |
+| `scope` | Optional (IdP-defined) | Not enforced by `DotVault.Server`. Configure scopes on `DotVault.Client` (`DV_*_OAUTH_SCOPES`) or `DotVault.Cli` (`--scopes` / `DOTVAULT_OAUTH_SCOPES`) only if your IdP requires them to issue the expected `aud` or role claims. |
+
+### Authorization Model
+
+- **Admin Access** (required for `/api/v1/contexts`, `/api/v1/admin-clients`, `/api/v1/contexts/{context}/clients`, secret write/bulk-push/delete/recover/purge/versions, and cross-context secret reads):
+  Granted when **either**:
+  1. **Admin Role:** The token carries `OAUTH_ADMIN_ROLE` (default `dotvault.Admin`) in `OAUTH_ROLES_CLAIM` (no IP restriction), **or**
+  2. **Registered `AdminClient` + IP Allowlist:** The resolved client ID is registered in `AdminClients` (seeded during onboarding or managed via `/api/v1/admin-clients`) **and** the caller IP matches its `AllowedIpRanges` (exact IPv4/IPv6 or CIDR). This enables M2M admin automation even when an IdP does not emit custom role claims.
+- **Runtime Secret Reads** (`GET /api/v1/contexts/{context}/environments/{environment}/secrets`):
+  Granted to any **Admin** above, **or** to a `ContextClient` registered on `{context}` whose resolved client ID matches and whose caller IP matches `AllowedIpRanges`. Unauthorized callers receive `403 Forbidden` (avoiding context-existence enumeration).
+- **Reverse Proxies:** When running behind a reverse proxy, enable `DOTVAULT_FORWARDED_HEADERS_ENABLED=true` with explicit `KnownProxies` / `KnownNetworks` so IP allowlists evaluate the real client IP rather than the proxy IP (fail-closed by default).
+
+### Example Decoded JWT Payloads
+
+Role-based Admin token:
+
+```json
+{
+  "iss": "https://idp.example.com",
+  "aud": "dotvault-server",
+  "azp": "dotvault-admin",
+  "roles": ["dotvault.Admin"],
+  "exp": 1900000000
+}
+```
+
+Runtime `ContextClient` (or IP-restricted `AdminClient`) M2M token:
+
+```json
+{
+  "iss": "https://idp.example.com",
+  "aud": ["dotvault-server"],
+  "azp": "ops-backend",
+  "client_id": "ops-backend",
+  "exp": 1900000000
+}
+```
+
 ## Docker Compose Local Development
 
 Run a self-contained HTTPS dev stack (SQL Server 2022 + EF Core schema migration + pre-seeded `mock-oauth2-server` at `/auth/` + Caddy 2 internal CA + non-root `DotVault.Server` in Normal Mode) with all persistent runtime data isolated under gitignored `./var/`:
