@@ -66,17 +66,62 @@ public sealed class StartupModeResolverTests : IDisposable
     }
 
     [Fact]
-    public void DetermineMode_ReturnsNormalWhenAllRequiredSettingsProvidedByProcessEnv()
+    public void DetermineMode_ReturnsNormalWhenAllRequiredSettingsProvidedByProcessEnvAndSqliteExists()
     {
+        var dbPath = CreateNonEmptySqliteFile("existing.db");
         var env = new Dictionary<string, string>
         {
-            ["DOTVAULT_SERVER_DB_CONNECTION_STRING"] = "Data Source=test.db",
+            ["DOTVAULT_SERVER_DB_CONNECTION_STRING"] = $"Data Source={dbPath}",
             ["DOTVAULT_SERVER_OAUTH_METADATA_ADDRESS"] = "https://idp.test/.well-known/openid-configuration",
             ["DOTVAULT_SERVER_OAUTH_ISSUER"] = "https://idp.test"
         };
 
         var mode = StartupModeResolver.DetermineMode(_tempDir, "Production", env, _fallbackDir);
         Assert.Equal(DotVaultStartupMode.Normal, mode);
+    }
+
+    [Fact]
+    public void DetermineMode_ReturnsOnboardingWhenSqliteFileIsMissingOrEmptyAndInitializedUnsetOrFalse()
+    {
+        var missingPath = Path.Combine(_tempDir, "nested", "missing", "dotvault.db");
+        var missingEnv = new Dictionary<string, string>
+        {
+            [ServerEnvVars.DbProvider] = "Sqlite",
+            [ServerEnvVars.DbConnectionString] = $"Data Source={missingPath}",
+            [ServerEnvVars.AuthMode] = "Bearer"
+        };
+        Assert.Equal(DotVaultStartupMode.Onboarding, StartupModeResolver.DetermineMode(_tempDir, "Development", missingEnv, _fallbackDir));
+
+        var explicitFalseEnv = new Dictionary<string, string>(missingEnv)
+        {
+            [ServerEnvVars.Initialized] = "false"
+        };
+        Assert.Equal(DotVaultStartupMode.Onboarding, StartupModeResolver.DetermineMode(_tempDir, "Development", explicitFalseEnv, _fallbackDir));
+
+        var emptyPath = Path.Combine(_tempDir, "empty.db");
+        File.WriteAllBytes(emptyPath, []);
+        var emptyEnv = new Dictionary<string, string>
+        {
+            [ServerEnvVars.DbProvider] = "Sqlite",
+            [ServerEnvVars.DbConnectionString] = $"Data Source={emptyPath}",
+            [ServerEnvVars.AuthMode] = "Bearer"
+        };
+        Assert.Equal(DotVaultStartupMode.Onboarding, StartupModeResolver.DetermineMode(_tempDir, "Development", emptyEnv, _fallbackDir));
+    }
+
+    [Fact]
+    public void DetermineMode_ReturnsNormalWhenInitializedTrueEvenIfSqliteFileIsMissing()
+    {
+        var missingPath = Path.Combine(_tempDir, "not-created", "dotvault.db");
+        var env = new Dictionary<string, string>
+        {
+            [ServerEnvVars.DbProvider] = "Sqlite",
+            [ServerEnvVars.DbConnectionString] = $"Data Source={missingPath}",
+            [ServerEnvVars.AuthMode] = "Bearer",
+            [ServerEnvVars.Initialized] = "true"
+        };
+
+        Assert.Equal(DotVaultStartupMode.Normal, StartupModeResolver.DetermineMode(_tempDir, "Production", env, _fallbackDir));
     }
 
     [Fact]
@@ -95,13 +140,35 @@ public sealed class StartupModeResolverTests : IDisposable
             }
             """);
 
+        var dbPath = CreateNonEmptySqliteFile("env-fallback.db");
         var env = new Dictionary<string, string>
         {
-            [ServerEnvVars.DbConnectionString] = "Data Source=env-fallback.db"
+            [ServerEnvVars.DbConnectionString] = $"Data Source={dbPath}"
         };
 
         var mode = StartupModeResolver.DetermineMode(_tempDir, "Production", env, _fallbackDir);
         Assert.Equal(DotVaultStartupMode.Normal, mode);
+    }
+
+    [Fact]
+    public void DetermineMode_ReturnsNormalWhenSqlServerSettingsProvidedByProcessEnv()
+    {
+        var env = new Dictionary<string, string>
+        {
+            [ServerEnvVars.DbProvider] = "SqlServer",
+            [ServerEnvVars.DbConnectionString] = "Server=localhost;Database=DotVault;Trusted_Connection=True;",
+            [ServerEnvVars.AuthMode] = "Bearer"
+        };
+
+        var mode = StartupModeResolver.DetermineMode(_tempDir, "Production", env, _fallbackDir);
+        Assert.Equal(DotVaultStartupMode.Normal, mode);
+    }
+
+    private string CreateNonEmptySqliteFile(string fileName)
+    {
+        var path = Path.Combine(_tempDir, fileName);
+        File.WriteAllBytes(path, "SQLite format 3\0"u8.ToArray());
+        return path;
     }
 
     [Fact]

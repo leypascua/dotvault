@@ -1,4 +1,5 @@
 using DotVault.Server.Configuration;
+using DotVault.Server.Features.Onboarding;
 using Microsoft.EntityFrameworkCore;
 
 namespace DotVault.Server.Data.Persistence;
@@ -23,10 +24,15 @@ public static class PersistenceRegistration
 
     private static IServiceCollection RegisterSqlite(IServiceCollection services, IConfiguration configuration)
     {
-        _ = DatabaseConnectionStringResolver.ResolveRequiredForContext(configuration, typeof(SqliteDotVaultDbContext));
+        var initialConnectionString = DatabaseConnectionStringResolver.ResolveRequiredForContext(configuration, typeof(SqliteDotVaultDbContext));
+        OnboardingDatabaseValidator.EnsureSqliteDirectoryIfPersistent(initialConnectionString);
         services.AddDbContext<SqliteDotVaultDbContext>((sp, options) =>
-            options.UseSqlite(DatabaseConnectionStringResolver.ResolveRequiredForContext(
-                sp.GetRequiredService<IConfiguration>(), typeof(SqliteDotVaultDbContext))));
+        {
+            var resolved = DatabaseConnectionStringResolver.ResolveRequiredForContext(
+                sp.GetRequiredService<IConfiguration>(), typeof(SqliteDotVaultDbContext));
+            OnboardingDatabaseValidator.EnsureSqliteDirectoryIfPersistent(resolved);
+            options.UseSqlite(resolved);
+        });
         services.AddScoped<DotVaultDbContext>(sp => sp.GetRequiredService<SqliteDotVaultDbContext>());
         return services;
     }

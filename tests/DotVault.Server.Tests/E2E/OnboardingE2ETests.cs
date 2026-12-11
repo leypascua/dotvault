@@ -104,10 +104,17 @@ public sealed class OnboardingE2ETests : IDisposable
                 "/api/onboarding/test-database",
                 new TestDatabaseRequest("Sqlite", "Data Source=:memory:"))).StatusCode);
 
-            // Existing unmigrated SQLite DB -> warning diagnostic + complete rejected with 400
+            // Existing non-empty unmigrated SQLite DB -> warning diagnostic + complete rejected with 400
             var existingUnmigratedPath = Path.Combine(_tempDir, "existing-unmigrated.db");
-            File.WriteAllBytes(existingUnmigratedPath, []);
             var existingConnString = $"Data Source={existingUnmigratedPath}";
+            await using (var existingConn = new SqliteConnection(existingConnString))
+            {
+                await existingConn.OpenAsync();
+                await using var cmd = existingConn.CreateCommand();
+                cmd.CommandText = "CREATE TABLE LegacyPlaceholder (Id INTEGER PRIMARY KEY);";
+                await cmd.ExecuteNonQueryAsync();
+            }
+
             var unmigrated = await (await client.PostAsJsonAsync(
                 "/api/onboarding/test-database",
                 new TestDatabaseRequest("Sqlite", existingConnString))).Content.ReadFromJsonAsync<TestDatabaseResponse>();
@@ -124,9 +131,19 @@ public sealed class OnboardingE2ETests : IDisposable
                 new OnboardingAdminClientInput("bootstrap-admin-cli", "10.50.0.0/16", "Bootstrap admin"));
             Assert.Equal(HttpStatusCode.BadRequest, (await client.PostAsJsonAsync("/api/onboarding/complete", unmigratedReq)).StatusCode);
 
-            // Non-existent SQLite DB -> willCreateOnInitialize == true with info diagnostic
-            var connString = $"Data Source={_dbPath}";
-            Assert.False(File.Exists(_dbPath));
+            // Empty 0-byte SQLite file -> treated as uninitialized (willCreateOnInitialize == true)
+            var emptySqlitePath = Path.Combine(_tempDir, "empty.db");
+            File.WriteAllBytes(emptySqlitePath, []);
+            var emptySqlite = await (await client.PostAsJsonAsync(
+                "/api/onboarding/test-database",
+                new TestDatabaseRequest("Sqlite", $"Data Source={emptySqlitePath}"))).Content.ReadFromJsonAsync<TestDatabaseResponse>();
+            Assert.True(emptySqlite!.WillCreateOnInitialize);
+            Assert.Contains(emptySqlite.Diagnostics, d => d.Code == "SqliteWillInitialize" && d.Severity == DiagnosticSeverity.Info);
+
+            // Non-existent SQLite DB under a non-existent nested directory -> willCreateOnInitialize == true and directory created on complete
+            var nestedDbPath = Path.Combine(_tempDir, "nested", "data", "dotvault.db");
+            var connString = $"Data Source={nestedDbPath}";
+            Assert.False(Directory.Exists(Path.GetDirectoryName(nestedDbPath)));
             var newSqlite = await (await client.PostAsJsonAsync(
                 "/api/onboarding/test-database",
                 new TestDatabaseRequest("Sqlite", connString))).Content.ReadFromJsonAsync<TestDatabaseResponse>();
@@ -135,7 +152,8 @@ public sealed class OnboardingE2ETests : IDisposable
             Assert.True(newSqlite.WillCreateOnInitialize);
             Assert.NotEmpty(newSqlite.PendingMigrations);
             Assert.Contains(newSqlite.Diagnostics, d => d.Code == "SqliteWillInitialize" && d.Severity == DiagnosticSeverity.Info);
-            Assert.False(File.Exists(_dbPath)); // probe must not create file
+            Assert.False(File.Exists(nestedDbPath)); // probe must not create file
+            Assert.False(Directory.Exists(Path.GetDirectoryName(nestedDbPath))); // probe must not create directory
 
             // Test OIDC discovery + live JWKS verification + issuer mismatch warning
             var oidcResp = await (await client.PostAsJsonAsync(
@@ -224,7 +242,7 @@ public sealed class OnboardingE2ETests : IDisposable
 
             var completeResp = await client.PostAsJsonAsync("/api/onboarding/complete", completeReq);
             Assert.Equal(HttpStatusCode.OK, completeResp.StatusCode);
-            Assert.True(File.Exists(_dbPath));
+            Assert.True(File.Exists(nestedDbPath));
             var payload = await completeResp.Content.ReadFromJsonAsync<CompleteOnboardingResponse>();
             Assert.True(payload!.Initialized);
             Assert.Equal("billing-api", payload.InitialContextName);

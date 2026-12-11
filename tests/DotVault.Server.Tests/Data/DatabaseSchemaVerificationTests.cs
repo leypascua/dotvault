@@ -33,6 +33,20 @@ public sealed class DatabaseSchemaVerificationTests : IDisposable
     }
 
     [Fact]
+    public async Task StartAsync_CreatesMissingSqliteParentDirectory_BeforeCheckingMigrations()
+    {
+        var nestedDir = Path.Combine(_tempDir, "nested", "sqlite-dir");
+        var dbPath = Path.Combine(nestedDir, "unmigrated.db");
+        Assert.False(Directory.Exists(nestedDir));
+
+        var service = CreateVerifier($"Data Source={dbPath}");
+        var ex = await Assert.ThrowsAsync<InvalidOperationException>(() => service.StartAsync(CancellationToken.None));
+
+        Assert.True(Directory.Exists(nestedDir));
+        Assert.Contains("pending migration", ex.Message, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
     public async Task StartAsync_ThrowsInvalidOperationException_WhenDatabaseHasUnknownNewerMigration()
     {
         var dbPath = Path.Combine(_tempDir, "future.db");

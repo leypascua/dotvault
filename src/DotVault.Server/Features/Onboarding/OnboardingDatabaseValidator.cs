@@ -76,7 +76,7 @@ public static class OnboardingDatabaseValidator
         if (pathResult.IsFailure)
             return pathResult.Error;
 
-        if (File.Exists(pathResult.Value.FullPath))
+        if (IsExistingNonEmptySqliteFile(pathResult.Value.FullPath))
             return Error.Validation("DatabaseMigrationsPending", "SQLite database file already exists with pending migrations.");
 
         var parentDir = Path.GetDirectoryName(pathResult.Value.FullPath);
@@ -90,6 +90,23 @@ public static class OnboardingDatabaseValidator
         await using var db = ctxResult.Value;
         await db.Database.MigrateAsync(ct);
         return Result.Success();
+    }
+
+    internal static bool IsExistingNonEmptySqliteFile(string fullPath)
+    {
+        var info = new FileInfo(fullPath);
+        return info.Exists && info.Length > 0;
+    }
+
+    internal static void EnsureSqliteDirectoryIfPersistent(string? connectionString)
+    {
+        var pathResult = ResolvePersistentSqlitePath(connectionString);
+        if (pathResult.IsFailure)
+            return;
+
+        var parentDir = Path.GetDirectoryName(pathResult.Value.FullPath);
+        if (!string.IsNullOrWhiteSpace(parentDir))
+            Directory.CreateDirectory(parentDir);
     }
 
     public static Result<SqlitePathInfo> ResolvePersistentSqlitePath(string? connectionString)
@@ -131,7 +148,7 @@ public static class OnboardingDatabaseValidator
         if (pathResult.IsFailure)
             return pathResult.Error;
 
-        if (!File.Exists(pathResult.Value.FullPath))
+        if (!IsExistingNonEmptySqliteFile(pathResult.Value.FullPath))
             return ProbeNewSqliteFile(pathResult.Value, connectionString!.Trim());
 
         return await TestExistingContextAsync("Sqlite", connectionString, pathResult.Value.IsRelative, ct);
@@ -160,12 +177,15 @@ public static class OnboardingDatabaseValidator
 
     private static List<OnboardingDiagnostic> BuildNewSqliteDiagnostics(SqlitePathInfo pathInfo, int migrationCount)
     {
+        var initDetail = File.Exists(pathInfo.FullPath)
+            ? $"The existing SQLite file is empty (0 bytes). DotVault will initialize it and apply all {migrationCount} schema migration(s) during Step 6 initialization."
+            : $"The file does not exist yet. DotVault will create any missing directory and the database file, and apply all {migrationCount} schema migration(s) during Step 6 initialization.";
+
         var diagnostics = new List<OnboardingDiagnostic>
         {
             new(DiagnosticSeverity.Success, "SqliteDirectoryWritable", "Target directory is writable",
                 $"Verified write access for '{pathInfo.FullPath}' without creating the file yet."),
-            new(DiagnosticSeverity.Info, "SqliteWillInitialize", "New SQLite database will be created",
-                $"The file does not exist yet. DotVault will create it and apply all {migrationCount} schema migration(s) during Step 6 initialization.")
+            new(DiagnosticSeverity.Info, "SqliteWillInitialize", "New SQLite database will be created", initDetail)
         };
 
         if (pathInfo.IsRelative)

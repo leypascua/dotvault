@@ -1,3 +1,6 @@
+using DotVault.Server.Features.Onboarding;
+using Microsoft.Data.Sqlite;
+
 namespace DotVault.Server.Configuration;
 
 public enum DotVaultStartupMode
@@ -47,10 +50,15 @@ public static class StartupModeResolver
         IReadOnlyDictionary<string, string> mergedEnv)
     {
         var snapshot = BuildSnapshot(configDirectory, fallbackDirectory, environmentName, processEnv);
-        if (!IsDatabaseConnectionResolved(snapshot, mergedEnv))
+        var provider = ResolveSettingOrDefault(snapshot[DbProviderKey], ServerEnvVars.DbProvider, mergedEnv, "Sqlite");
+        var dbConnection = ResolveDatabaseConnectionString(snapshot, provider, mergedEnv);
+        if (dbConnection is null)
             return false;
 
-        var mode = ExpandOrDefault(snapshot[AuthModeKey], mergedEnv, AuthOptions.ModeOAuth);
+        if (string.Equals(provider, "Sqlite", StringComparison.OrdinalIgnoreCase) && !IsSqliteReadyForNormalMode(dbConnection))
+            return false;
+
+        var mode = ResolveSettingOrDefault(snapshot[AuthModeKey], ServerEnvVars.AuthMode, mergedEnv, AuthOptions.ModeOAuth);
         if (string.Equals(mode, AuthOptions.ModeBearer, StringComparison.OrdinalIgnoreCase))
             return true;
 
@@ -58,28 +66,67 @@ public static class StartupModeResolver
             && IsKeyResolved(snapshot[OAuthIssuerKey], mergedEnv);
     }
 
-    private static bool IsDatabaseConnectionResolved(IConfigurationRoot snapshot, IReadOnlyDictionary<string, string> mergedEnv)
+    private static string ResolveSettingOrDefault(
+        string? rawValue,
+        string envVarFallback,
+        IReadOnlyDictionary<string, string> mergedEnv,
+        string fallback)
     {
-        var provider = ExpandOrDefault(snapshot[DbProviderKey], mergedEnv, "Sqlite");
-        foreach (var name in DatabaseConnectionStringResolver.GetConnectionStringNames(provider))
-        {
-            if (IsKeyResolved(snapshot.GetConnectionString(name), mergedEnv))
-                return true;
-        }
+        var expanded = ExpandNonEmpty(rawValue, mergedEnv);
+        if (expanded is not null)
+            return expanded;
 
-        return mergedEnv.TryGetValue(ServerEnvVars.DbConnectionString, out var envConn)
-            && !string.IsNullOrWhiteSpace(envConn);
+        return mergedEnv.TryGetValue(envVarFallback, out var envValue) && !string.IsNullOrWhiteSpace(envValue)
+            ? envValue.Trim()
+            : fallback;
     }
 
-    private static string ExpandOrDefault(string? rawValue, IReadOnlyDictionary<string, string> mergedEnv, string fallback)
+    private static string? ResolveDatabaseConnectionString(
+        IConfigurationRoot snapshot,
+        string provider,
+        IReadOnlyDictionary<string, string> mergedEnv)
+    {
+        foreach (var name in DatabaseConnectionStringResolver.GetConnectionStringNames(provider))
+        {
+            var expanded = ExpandNonEmpty(snapshot.GetConnectionString(name), mergedEnv);
+            if (expanded is not null)
+                return expanded;
+        }
+
+        return mergedEnv.TryGetValue(ServerEnvVars.DbConnectionString, out var envConn) && !string.IsNullOrWhiteSpace(envConn)
+            ? envConn.Trim()
+            : null;
+    }
+
+    private static bool IsSqliteReadyForNormalMode(string connectionString)
+    {
+        try
+        {
+            var builder = new SqliteConnectionStringBuilder(connectionString);
+            var dataSource = builder.DataSource?.Trim();
+            if (builder.Mode == SqliteOpenMode.Memory || string.Equals(dataSource, ":memory:", StringComparison.OrdinalIgnoreCase))
+                return true;
+
+            if (string.IsNullOrWhiteSpace(dataSource))
+                return false;
+
+            return OnboardingDatabaseValidator.IsExistingNonEmptySqliteFile(Path.GetFullPath(dataSource));
+        }
+        catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
+        {
+            return false;
+        }
+    }
+
+    private static string? ExpandNonEmpty(string? rawValue, IReadOnlyDictionary<string, string> mergedEnv)
     {
         if (string.IsNullOrWhiteSpace(rawValue))
-            return fallback;
+            return null;
 
         var expanded = PlaceholderExpander.ExpandString(rawValue, mergedEnv);
         return expanded.IsSuccess && !string.IsNullOrWhiteSpace(expanded.Value)
             ? expanded.Value.Trim()
-            : fallback;
+            : null;
     }
 
     private static IConfigurationRoot BuildSnapshot(
@@ -98,14 +145,8 @@ public static class StartupModeResolver
         return builder.Build();
     }
 
-    private static bool IsKeyResolved(string? rawValue, IReadOnlyDictionary<string, string> mergedEnv)
-    {
-        if (string.IsNullOrWhiteSpace(rawValue))
-            return false;
-
-        var expanded = PlaceholderExpander.ExpandString(rawValue, mergedEnv);
-        return expanded.IsSuccess && !string.IsNullOrWhiteSpace(expanded.Value);
-    }
+    private static bool IsKeyResolved(string? rawValue, IReadOnlyDictionary<string, string> mergedEnv) =>
+        ExpandNonEmpty(rawValue, mergedEnv) is not null;
 
     private static IEnumerable<KeyValuePair<string, string?>> ToPairs(IReadOnlyDictionary<string, string> env) =>
         env.Select(p => new KeyValuePair<string, string?>(p.Key.Replace("__", ":", StringComparison.Ordinal), p.Value));

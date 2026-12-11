@@ -1,5 +1,6 @@
 using System.Data.Common;
 using DotVault.Server.Configuration;
+using DotVault.Server.Features.Onboarding;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
 
@@ -42,10 +43,13 @@ public sealed class DatabaseSchemaVerificationHostedService(
     {
         try
         {
+            if (string.Equals(provider, "Sqlite", StringComparison.OrdinalIgnoreCase))
+                OnboardingDatabaseValidator.EnsureSqliteDirectoryIfPersistent(db.Database.GetConnectionString());
+
             await db.Database.OpenConnectionAsync(ct);
             await db.Database.CloseConnectionAsync();
         }
-        catch (Exception ex) when (ex is DbException or OperationCanceledException or InvalidOperationException)
+        catch (Exception ex) when (ex is DbException or OperationCanceledException or InvalidOperationException or IOException or UnauthorizedAccessException)
         {
             logger.LogCritical(
                 "DotVault.Server startup aborted: unable to connect to the configured {DatabaseProvider} database.",

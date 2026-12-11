@@ -27,7 +27,7 @@ public sealed class OnboardingTokenFilter(OnboardingTokenStore tokenStore) : IEn
 public static class OnboardingHostSetup
 {
     private const string OnboardingCsp =
-        "default-src 'self'; style-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net; img-src 'self' data:; script-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'";
+        "default-src 'self'; style-src 'self'; img-src 'self' data:; script-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'";
 
     public static IServiceCollection AddDotVaultOnboarding(
         this IServiceCollection services,
@@ -158,7 +158,8 @@ public static class OnboardingHostSetup
     private static IResult BuildStatusResult(
         HttpContext httpContext,
         DotVaultBootstrapContext bootstrapContext,
-        OnboardingTokenStore tokenStore)
+        OnboardingTokenStore tokenStore,
+        IConfiguration configuration)
     {
         var callerIp = httpContext.Connection.RemoteIpAddress is { } ip
             ? IpAllowlistMatcher.NormalizeIp(ip).ToString()
@@ -168,7 +169,7 @@ public static class OnboardingHostSetup
             bootstrapContext.ConfigurationDirectory, bootstrapContext.EnvironmentName);
         var defaultProvider = preparation?.DatabaseProvider ?? "Sqlite";
         string[] allowedProviders = [defaultProvider];
-        var defaultSqliteConn = $"Data Source={Path.Combine(bootstrapContext.ConfigurationDirectory, "dotvault.db")}";
+        var defaultSqliteConn = ResolveDefaultSqliteConnectionString(defaultProvider, bootstrapContext, configuration);
         var defaults = new OnboardingDefaultsDto(
             defaultProvider, defaultSqliteConn, "dotvault-server", "roles", "dotvault.Admin", "", true, 15, 90);
         var response = new OnboardingStatusResponse(
@@ -183,6 +184,24 @@ public static class OnboardingHostSetup
             ToPreparationDto(preparation));
 
         return Results.Ok(response);
+    }
+
+    private static string ResolveDefaultSqliteConnectionString(
+        string defaultProvider,
+        DotVaultBootstrapContext bootstrapContext,
+        IConfiguration configuration)
+    {
+        if (string.Equals(defaultProvider, "Sqlite", StringComparison.OrdinalIgnoreCase))
+        {
+            var configured = configuration[ServerEnvVars.DbConnectionString]?.Trim();
+            if (!string.IsNullOrWhiteSpace(configured) &&
+                OnboardingDatabaseValidator.ResolvePersistentSqlitePath(configured).IsSuccess)
+            {
+                return configured;
+            }
+        }
+
+        return $"Data Source={Path.Combine(bootstrapContext.ConfigurationDirectory, "dotvault.db")}";
     }
 
     private static OnboardingPreparationDto ToPreparationDto(InstallationPreparationMarker? marker)

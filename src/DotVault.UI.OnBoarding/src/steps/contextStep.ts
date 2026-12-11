@@ -1,5 +1,17 @@
 import { OnboardingApiClient } from '../api';
-import { clear, createCredentialTesterPanel, createField, createNotice, el, renderDiagnostics } from '../dom';
+import {
+  clear,
+  createCredentialTesterPanel,
+  createField,
+  createIpPresetChips,
+  createNotice,
+  createStepHeader,
+  el,
+  renderDiagnostics,
+  setVisible,
+  type IpPreset,
+} from '../dom';
+import { createIcon } from '../icons';
 import {
   isValidContextName,
   sanitizeEnvSegment,
@@ -18,12 +30,13 @@ export function renderContextStep(
   onBack: () => void,
   onNext: () => void
 ): void {
-  root.append(
-    el('h2', 'title is-4', '5. First Context & Clients (Optional)'),
-    el(
-      'p',
-      'mb-4',
-      'A Context isolates secrets for one application or service (e.g. billing-api). Add runtime OAuth Context Clients below, or click Skip for now to configure contexts later via API/CLI.'
+  const isBearer = state.authMode === 'Bearer';
+  const clientNoun = isBearer ? 'runtime Context Clients' : 'runtime OAuth Context Clients';
+
+  root.appendChild(
+    createStepHeader(
+      '5. First Context & Clients (Optional)',
+      `A Context isolates secrets for one application or service (e.g. billing-api). Add ${clientNoun} below, or click Skip for now to configure contexts later via API or CLI.`
     )
   );
 
@@ -35,31 +48,44 @@ export function renderContextStep(
         `This database already contains ${existingCount} context(s). You can add/upsert a context below or click Skip for now.`
       )
     );
+  } else if (!state.includeInitialContext) {
+    root.appendChild(
+      createNotice(
+        'is-info',
+        'You previously chose to skip creating an initial context. Fill in a context below to include one, or click Skip for now.'
+      )
+    );
   }
 
   const form = el('form');
-  const nameInput = el('input', 'input dv-mono');
+  const nameInput = el('input', 'dv-input dv-mono');
   nameInput.type = 'text';
   nameInput.maxLength = 128;
   nameInput.value = state.initialContextName;
   nameInput.placeholder = 'e.g. billing-api';
 
-  const nameHelp = el('p', 'help');
+  const nameHelp = el('p', 'dv-help');
   const updateNameHelp = (): void => {
+    clear(nameHelp);
     const val = nameInput.value.trim();
     if (!val) {
-      nameHelp.className = 'help';
+      nameInput.classList.remove('is-invalid');
+      nameHelp.className = 'dv-help';
       nameHelp.textContent = 'Allowed characters: A-Z, a-z, 0-9, dot (.), underscore (_), hyphen (-).';
       return;
     }
     if (!isValidContextName(val)) {
-      nameHelp.className = 'help is-danger';
-      nameHelp.textContent = 'Invalid context name. Use only letters, numbers, dots, underscores, or hyphens (no spaces or slashes).';
+      nameInput.classList.add('is-invalid');
+      nameHelp.className = 'dv-help is-danger';
+      nameHelp.textContent =
+        'Invalid context name. Use only letters, numbers, dots, underscores, or hyphens (no spaces or slashes).';
       return;
     }
+    nameInput.classList.remove('is-invalid');
     const envSeg = sanitizeEnvSegment(state.status.environmentName || 'Production');
-    nameHelp.className = 'help has-text-info';
-    nameHelp.textContent = `DotVault.Client env prefix: DV_${sanitizeEnvSegment(val)}_${envSeg}_*`;
+    const prefix = `DV_${sanitizeEnvSegment(val)}_${envSeg}_*`;
+    nameHelp.className = 'dv-help is-info';
+    nameHelp.append(document.createTextNode('DotVault.Client env prefix: '), el('code', 'dv-inline-code dv-mono', prefix));
   };
   updateNameHelp();
   nameInput.addEventListener('input', () => {
@@ -70,7 +96,7 @@ export function renderContextStep(
   const nameField = createField('Context Name', nameInput);
   nameField.appendChild(nameHelp);
 
-  const descInput = el('input', 'input');
+  const descInput = el('input', 'dv-input');
   descInput.type = 'text';
   descInput.maxLength = 512;
   descInput.value = state.initialContextDescription;
@@ -79,16 +105,17 @@ export function renderContextStep(
     state.initialContextDescription = descInput.value;
   });
 
-  const clientsSection = el('div', 'mt-4');
+  const clientsSection = el('div', 'dv-mt-lg');
   const clientsHeader = el('div', 'dv-client-card-head');
-  clientsHeader.appendChild(el('h3', 'title is-6 mb-0', 'Authorized Runtime Clients for This Context'));
+  clientsHeader.appendChild(el('h3', 'dv-section-heading', 'Authorized Runtime Clients for This Context'));
 
-  const addClientBtn = el('button', 'button is-small is-info is-light', '+ Add Another Client');
+  const addClientBtn = el('button', 'dv-btn dv-btn-secondary dv-btn-sm');
   addClientBtn.type = 'button';
+  addClientBtn.append(createIcon('plus', 'dv-icon dv-icon-sm'), document.createTextNode('Add Client'));
   clientsHeader.appendChild(addClientBtn);
 
   const clientsList = el('div');
-  const validationArea = el('div', 'mt-3');
+  const validationArea = el('div', 'dv-mt');
 
   const rebuildClients = (focusIndex?: number): void => {
     clear(clientsList);
@@ -98,7 +125,7 @@ export function renderContextStep(
       clientsList.appendChild(
         createNotice(
           'is-info',
-          'No runtime clients listed yet. You can create the context now and add clients later, or click "+ Add Another Client".'
+          'No runtime clients listed yet. You can create the context now and add clients later, or click "Add Client".'
         )
       );
       return;
@@ -128,19 +155,21 @@ export function renderContextStep(
   rebuildClients();
   clientsSection.append(clientsHeader, clientsList);
 
-  const backBtn = el('button', 'button is-light', 'Back');
+  const backBtn = el('button', 'dv-btn dv-btn-ghost');
   backBtn.type = 'button';
+  backBtn.append(createIcon('arrow-left', 'dv-icon dv-icon-sm'), document.createTextNode('Back'));
   backBtn.addEventListener('click', onBack);
 
-  const skipBtn = el('button', 'button is-light', 'Skip for now');
+  const skipBtn = el('button', 'dv-btn dv-btn-ghost', 'Skip for now');
   skipBtn.type = 'button';
   skipBtn.addEventListener('click', () => {
     state.includeInitialContext = false;
     onNext();
   });
 
-  const nextBtn = el('button', 'button is-primary', 'Next: Review & Initialize');
+  const nextBtn = el('button', 'dv-btn dv-btn-primary');
   nextBtn.type = 'submit';
+  nextBtn.append(document.createTextNode('Next: Review & Initialize'), createIcon('arrow-right', 'dv-icon dv-icon-sm'));
 
   form.addEventListener('submit', (ev) => {
     ev.preventDefault();
@@ -170,32 +199,32 @@ function buildClientCard(
   api: OnboardingApiClient,
   onRemove: () => void
 ): HTMLDivElement {
+  const isBearer = state.authMode === 'Bearer';
   const card = el('div', 'dv-client-card');
   const head = el('div', 'dv-client-card-head');
-  head.appendChild(el('span', 'has-text-weight-semibold is-size-7', `Context Client #${index + 1}`));
+  head.appendChild(el('span', 'dv-badge dv-badge-neutral', `Context Client #${index + 1}`));
 
-  const removeBtn = el('button', 'button is-small is-light is-danger', 'Remove');
+  const removeBtn = el('button', 'dv-btn dv-btn-danger-ghost dv-btn-sm');
   removeBtn.type = 'button';
+  removeBtn.append(createIcon('trash', 'dv-icon dv-icon-sm'), document.createTextNode('Remove'));
   removeBtn.addEventListener('click', onRemove);
   head.appendChild(removeBtn);
 
-  const clientIdInput = el('input', 'input is-small dv-mono');
+  const clientIdInput = el('input', 'dv-input dv-input-sm dv-mono');
   clientIdInput.type = 'text';
   clientIdInput.maxLength = 256;
   clientIdInput.dataset.role = 'client-id';
   clientIdInput.value = draft.clientId;
   clientIdInput.placeholder = 'e.g. billing-api-web';
 
-  const overlapNote = el('p', 'help is-warning');
+  const overlapNote = el(
+    'p',
+    'dv-help is-warning dv-hidden',
+    'Note: Your Admin Client already has access to all contexts. Context Clients are normally separate runtime app credentials.'
+  );
   const updateOverlapNote = (): void => {
     const trimmed = clientIdInput.value.trim();
-    if (trimmed && trimmed === state.adminClientId.trim()) {
-      overlapNote.textContent =
-        'Note: Your Admin Client already has access to all contexts. Context Clients are normally separate runtime app credentials.';
-      overlapNote.style.display = 'block';
-    } else {
-      overlapNote.style.display = 'none';
-    }
+    setVisible(overlapNote, Boolean(trimmed && trimmed === state.adminClientId.trim()));
   };
   updateOverlapNote();
 
@@ -205,39 +234,39 @@ function buildClientCard(
     updateOverlapNote();
   });
 
-  const ipInput = el('input', 'input is-small dv-mono');
+  const ipInput = el('input', 'dv-input dv-input-sm dv-mono');
   ipInput.type = 'text';
   ipInput.value = draft.allowedIpRanges;
   ipInput.placeholder = '127.0.0.1/32,10.0.0.0/8';
-  ipInput.addEventListener('input', () => {
-    draft.allowedIpRanges = ipInput.value;
-  });
 
-  const chips = el('div', 'dv-chips');
-  const presets: Array<[string, string]> = [];
+  const presets: IpPreset[] = [];
   if (state.adminAllowedIpRanges.trim()) {
-    presets.push(['Same as Admin Client', state.adminAllowedIpRanges.trim()]);
+    presets.push({ label: 'Same as Admin Client', cidr: state.adminAllowedIpRanges.trim() });
   }
   presets.push(
-    [`Current IP (${state.status.callerIp}/32)`, `${state.status.callerIp}/32`],
-    ['Localhost', '127.0.0.1/32,::1/128'],
-    ['Private RFC1918', '10.0.0.0/8,172.16.0.0/12,192.168.0.0/16'],
-    ['Any IP', '0.0.0.0/0,::/0']
+    { label: `Current IP (${state.status.callerIp}/32)`, cidr: `${state.status.callerIp}/32` },
+    { label: 'Localhost', cidr: '127.0.0.1/32,::1/128' },
+    { label: 'Private RFC1918', cidr: '10.0.0.0/8,172.16.0.0/12,192.168.0.0/16' },
+    { label: 'Any IP', cidr: '0.0.0.0/0,::/0', caution: true }
   );
-  for (const [label, cidr] of presets) {
-    const chip = el('button', 'button is-small is-light', label);
-    chip.type = 'button';
-    chip.addEventListener('click', () => {
+
+  const chips = createIpPresetChips(
+    presets,
+    () => ipInput.value,
+    (cidr) => {
       ipInput.value = cidr;
       draft.allowedIpRanges = cidr;
-    });
-    chips.appendChild(chip);
-  }
+    }
+  );
+
+  ipInput.addEventListener('input', () => {
+    draft.allowedIpRanges = ipInput.value;
+    chips.syncActive();
+  });
 
   const ipWrap = el('div');
-  ipWrap.append(ipInput, chips);
+  ipWrap.append(ipInput, chips.container);
 
-  const isBearer = state.authMode === 'Bearer';
   const clientField = createField(isBearer ? 'Client ID' : 'OAuth Client ID', clientIdInput);
   clientField.appendChild(overlapNote);
 
@@ -260,6 +289,8 @@ function buildClientCard(
 }
 
 function validateContextDraft(state: WizardState): OnboardingDiagnostic[] {
+  const isBearer = state.authMode === 'Bearer';
+  const idLabel = isBearer ? 'Client ID' : 'OAuth Client ID';
   const errors: OnboardingDiagnostic[] = [];
   const ctxName = state.initialContextName.trim();
   if (!ctxName) {
@@ -293,8 +324,8 @@ function validateContextDraft(state: WizardState): OnboardingDiagnostic[] {
       errors.push({
         severity: 'error',
         code: 'MissingContextClientId',
-        title: `Context Client #${idx + 1} is missing an OAuth Client ID`,
-        detail: 'Allowed IP ranges were entered without an OAuth Client ID.',
+        title: `Context Client #${idx + 1} is missing a ${idLabel}`,
+        detail: `Allowed IP ranges were entered without a ${idLabel}.`,
         remediation: 'Enter the Client ID or click Remove on that card.',
       });
       return;
@@ -305,7 +336,7 @@ function validateContextDraft(state: WizardState): OnboardingDiagnostic[] {
         severity: 'error',
         code: 'DuplicateContextClient',
         title: `Duplicate Client ID "${id}"`,
-        detail: 'Each Context Client must have a unique OAuth Client ID within this context.',
+        detail: `Each Context Client must have a unique ${idLabel} within this context.`,
         remediation: 'Remove the duplicate entry or merge its IP ranges into a single card.',
       });
     }

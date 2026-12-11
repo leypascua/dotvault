@@ -1,3 +1,4 @@
+using DotVault.Server.Features.Onboarding;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Design;
 
@@ -12,6 +13,7 @@ public sealed class SqliteDotVaultDbContextFactory : IDesignTimeDbContextFactory
     {
         var defaultConnectionString = $"Data Source={Path.Combine(Directory.GetCurrentDirectory(), "dotvault.db")}";
         var connectionString = DesignTimeConnectionStringResolver.Resolve<SqliteDotVaultDbContext>(args, defaultConnectionString);
+        OnboardingDatabaseValidator.EnsureSqliteDirectoryIfPersistent(connectionString);
         var options = new DbContextOptionsBuilder<SqliteDotVaultDbContext>()
             .UseSqlite(connectionString)
             .Options;

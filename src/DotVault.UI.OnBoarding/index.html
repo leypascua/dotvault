@@ -4,37 +4,41 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>DotVault — First-Run Onboarding</title>
-    <link
-      rel="stylesheet"
-      href="https://cdn.jsdelivr.net/npm/bulma@1.0.4/css/bulma.min.css"
-      integrity="sha384-DCY3M8xLkMu6c9IKcKbe+jHKMjelnwC0p+SBaxfHxoBYZWdJF2X400UdBCgATtAB"
-      crossorigin="anonymous"
-    />
   </head>
   <body>
-    <section class="section">
-      <div class="container dv-container">
-        <header class="dv-header mb-5">
-          <div class="level is-mobile">
-            <div class="level-left">
+    <div class="dv-shell">
+      <div class="dv-container">
+        <header class="dv-header">
+          <div class="dv-header-top">
+            <div class="dv-brand">
+              <div class="dv-brand-mark" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="dv-icon dv-icon-lg">
+                  <path d="M12 2.5 4.5 5.6v5.7c0 4.8 3.2 9.1 7.5 10.2 4.3-1.1 7.5-5.4 7.5-10.2V5.6L12 2.5Z" />
+                  <path d="M9.5 12.2 11.2 14l3.6-3.8" />
+                </svg>
+              </div>
               <div>
-                <h1 class="title is-3 mb-1">DotVault Setup</h1>
-                <p class="subtitle is-6 has-text-grey">First-run server initialization</p>
+                <h1 class="dv-brand-title">DotVault Setup</h1>
+                <p class="dv-brand-subtitle">First-run server initialization</p>
               </div>
             </div>
-            <div class="level-right">
-              <span id="env-badge" class="tag is-info is-medium is-light">Loading...</span>
+            <div class="dv-header-controls">
+              <span id="env-badge" class="dv-badge dv-badge-info">Loading...</span>
+              <button id="theme-toggle" type="button" class="dv-btn dv-btn-ghost dv-btn-sm" aria-label="Toggle color theme">Theme</button>
             </div>
           </div>
-          <p id="config-dir-line" class="is-size-7 has-text-grey dv-mono"></p>
+          <div id="config-dir-wrap" class="dv-meta-bar dv-hidden">
+            <span class="dv-meta-label">Config directory</span>
+            <code id="config-dir-line" class="dv-mono dv-meta-value"></code>
+          </div>
         </header>
 
-        <div id="progress-wrap" class="mb-3"></div>
-        <nav id="step-nav" class="dv-steps mb-5" aria-label="Onboarding steps"></nav>
-        <div id="global-alert" class="mb-4"></div>
-        <main id="step-root" class="box dv-card"></main>
+        <section id="progress-wrap" class="dv-progress-section" aria-label="Setup progress"></section>
+        <nav id="step-nav" class="dv-steps" aria-label="Onboarding steps"></nav>
+        <div id="global-alert" class="dv-global-alert" aria-live="polite"></div>
+        <main id="step-root" class="dv-card" tabindex="-1"></main>
       </div>
-    </section>
+    </div>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

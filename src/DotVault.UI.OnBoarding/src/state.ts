@@ -17,6 +17,7 @@ export interface ContextClientDraft {
 export interface WizardState {
   step: number;
   maxStepReached: number;
+  completed: boolean;
   status: OnboardingStatusResponse;
   tokenVerified: boolean;
   dbProvider: string;
@@ -70,6 +71,7 @@ export function createInitialState(status: OnboardingStatusResponse): WizardStat
   return {
     step: 0,
     maxStepReached: 0,
+    completed: false,
     status,
     tokenVerified: false,
     dbProvider: initialProvider,
@@ -179,6 +181,26 @@ export function sanitizeEnvSegment(value: string): string {
 
 export function isValidContextName(raw: string): boolean {
   return CONTEXT_NAME_RE.test(raw.trim());
+}
+
+export function validateBearerPolicy(
+  defaultDays: number,
+  maxDays: number,
+  graceMinutes: number
+): string | null {
+  if (!Number.isInteger(defaultDays) || defaultDays < 1 || defaultDays > 3650) {
+    return 'Default token lifetime must be between 1 and 3650 days.';
+  }
+  if (!Number.isInteger(maxDays) || maxDays < 1 || maxDays > 3650) {
+    return 'Maximum token lifetime must be between 1 and 3650 days.';
+  }
+  if (defaultDays > maxDays) {
+    return 'Default token lifetime cannot exceed the maximum token lifetime.';
+  }
+  if (!Number.isInteger(graceMinutes) || graceMinutes < 0 || graceMinutes > 43200) {
+    return 'Rotation grace window must be between 0 and 43200 minutes.';
+  }
+  return null;
 }
 
 export function validateIpListSyntax(csv: string): string | null {
