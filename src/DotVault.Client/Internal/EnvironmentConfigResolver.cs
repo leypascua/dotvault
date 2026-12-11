@@ -57,25 +57,55 @@ internal static class EnvironmentConfigResolver
         var reader = getEnv ?? Environment.GetEnvironmentVariable;
         var effectiveEnv = ResolveEffectiveEnvironment(explicitEnvironment, reader);
         var remoteEnv = string.IsNullOrEmpty(effectiveEnv) ? DefaultRemoteEnvironment : effectiveEnv;
-        var localSecrets = ResolveLocalSecretsPath(context, effectiveEnv, reader);
+        var confValues = LoadConfValues(context, remoteEnv, reader);
+        var localSecrets = ResolveLocalSecrets(context, effectiveEnv, remoteEnv, confValues, reader);
 
-        var endpoint = ResolveSetting(context, remoteEnv, "ENDPOINT_URL", includeEnvDefault: true, reader);
-        var tokenUrl = ResolveSetting(context, remoteEnv, "OAUTH_TOKEN_URL", includeEnvDefault: true, reader);
-        var (clientId, clientSecret) = ResolveClientCredentials(context, remoteEnv, reader);
-        var scope = ResolveSetting(context, remoteEnv, "OAUTH_SCOPES", includeEnvDefault: true, reader);
+        var endpoint = ResolveSetting(context, remoteEnv, "ENDPOINT_URL", includeEnvDefault: true, confValues, reader);
+        var tokenUrl = ResolveSetting(context, remoteEnv, "OAUTH_TOKEN_URL", includeEnvDefault: true, confValues, reader);
+        var (clientId, clientSecret) = ResolveClientCredentials(context, remoteEnv, confValues, reader);
+        var scope = ResolveSetting(context, remoteEnv, "OAUTH_SCOPES", includeEnvDefault: true, confValues, reader);
 
         return new ResolvedEnvironmentConfig(
             effectiveEnv, remoteEnv, localSecrets, endpoint, tokenUrl, clientId, clientSecret, scope);
     }
 
+    private static IReadOnlyDictionary<string, string>? LoadConfValues(
+        string? context,
+        string remoteEnv,
+        Func<string, string?> reader)
+    {
+        if (string.IsNullOrWhiteSpace(context))
+            return null;
+
+        var confPath = LookupContextAndEnv(context!, remoteEnv, "CONF", reader);
+        return confPath is null
+            ? null
+            : EnvConfFileLoader.Load(confPath, context!, remoteEnv, reader).GetValueOrThrow();
+    }
+
+    private static string? ResolveLocalSecrets(
+        string? context,
+        string effectiveEnv,
+        string remoteEnv,
+        IReadOnlyDictionary<string, string>? confValues,
+        Func<string, string?> reader)
+    {
+        var fromEnv = ResolveLocalSecretsPath(context, effectiveEnv, reader);
+        if (fromEnv is not null)
+            return fromEnv;
+
+        return IsLocalSecretsEligible(remoteEnv) ? LookupConfValue(confValues, "LOCAL_SECRETS") : null;
+    }
+
     private static (string? ClientId, string? ClientSecret) ResolveClientCredentials(
         string? context,
         string environment,
+        IReadOnlyDictionary<string, string>? confValues,
         Func<string, string?> reader)
     {
         if (!string.IsNullOrWhiteSpace(context))
         {
-            var scoped = LookupPair(suffix => LookupContextAndEnv(context!, environment, suffix, reader));
+            var scoped = LookupPair(suffix => LookupTier1(context!, environment, suffix, confValues, reader));
             if (HasAny(scoped))
                 return scoped;
 
@@ -98,17 +128,29 @@ internal static class EnvironmentConfigResolver
         string environment,
         string suffix,
         bool includeEnvDefault,
+        IReadOnlyDictionary<string, string>? confValues,
         Func<string, string?> reader)
     {
         if (!string.IsNullOrWhiteSpace(context))
         {
-            var scoped = LookupContextAndEnv(context!, environment, suffix, reader);
+            var scoped = LookupTier1(context!, environment, suffix, confValues, reader);
             if (!string.IsNullOrEmpty(scoped))
                 return scoped;
         }
 
         return includeEnvDefault ? LookupEnvOnly(environment, suffix, reader) : null;
     }
+
+    private static string? LookupTier1(
+        string context,
+        string environment,
+        string suffix,
+        IReadOnlyDictionary<string, string>? confValues,
+        Func<string, string?> reader) =>
+        FirstNonEmpty(LookupContextAndEnv(context, environment, suffix, reader), LookupConfValue(confValues, suffix));
+
+    private static string? LookupConfValue(IReadOnlyDictionary<string, string>? confValues, string key) =>
+        confValues is not null && confValues.TryGetValue(key, out var raw) ? TrimOrNull(raw) : null;
 
     private static string? LookupContextOnly(string context, string suffix, Func<string, string?> reader)
     {

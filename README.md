@@ -245,12 +245,15 @@ dotvault context show Acme.OrdersApi --profile staging
 dotvault secrets push .\secrets.json --env Staging --dry-run
 dotvault secrets push .\secrets.json --env Staging --profile staging
 
-# 4. Provision DV_* host/user environment variables (or export a PowerShell/cmd/sh script) for DotVault.Client apps
-dotvault env apply --context Acme.OrdersApi --env Staging --source .\orders-staging.env --scope User --delete-source
-dotvault env apply --context Acme.OrdersApi --env Production --source .\orders-prod.env --scope Machine --export powershell
+# 4. Prepare a .env template and export DV_{CTX}_{ENV}_CONF for DotVault.Client apps
+#    (uses Windows DPAPI LocalMachine by default with --encrypt-output, or --kms masterkey cross-platform)
+dotvault env prep --context Acme.OrdersApi --env Staging --output .\orders-staging.env --profile staging
+dotvault env apply --context Acme.OrdersApi --env Staging --source .\orders-staging.env --encrypt-output C:\ProgramData\DotVault\OrdersApi-Stage --scope Machine --delete-source
+dotvault env apply --context Acme.OrdersApi --env Production --source .\orders-prod.env --encrypt-output /etc/dotvault/conf --kms masterkey --master-key-file /run/secrets/dotvault_master_key --export sh --delete-source
+dotvault env apply --context Acme.OrdersApi --env Development --source .\orders-dev.env --scope User
 ```
 
-See [DotVault.Cli Environment Variables](#dotvaultcli) for `DOTVAULT_CLI_*` overrides and [DotVault.Client Environment Variables](#dotvaultclient) for the `DV_*` variables provisioned by `env apply`.
+See [DotVault.Cli Environment Variables](#dotvaultcli) for `DOTVAULT_CLI_*` overrides and [DotVault.Client Environment Variables](#dotvaultclient) for `DV_{CTX}_{ENV}_CONF` and `DV_*` variables.
 
 ## EF Core Migrations (Deployed Binary CLI & Design-Time)
 
@@ -339,17 +342,22 @@ Used by `DotVaultClientSettingsBuilder.FromEnvironment(...)`, `.NET Framework` `
 - **Segment sanitization:** `{CTX}` (context name) and `{ENV}` (environment name) are uppercased with `.` and `-` replaced by `_` (for example, `Acme.OrdersApi` -> `ACME_ORDERSAPI`, `pre-prod` -> `PRE_PROD`). If the sanitized variable is unset, the unsanitized uppercase form is checked as a fallback.
 - **Environment resolution:** `{ENV}` resolves from explicit code/XML configuration -> `ASPNETCORE_ENVIRONMENT` -> `DOTNET_ENVIRONMENT`. For remote lookups it defaults to `Production`; for `LOCAL_SECRETS` an unset environment remains empty. On legacy `.NET Framework` / IIS 10+ hosts serving multiple environments (e.g., `Development` and `Staging` on the same server), omit `environment` in `Web.config` and set `DOTNET_ENVIRONMENT` (or `ASPNETCORE_ENVIRONMENT`) per IIS Application Pool (`applicationHost.config` `<environmentVariables>`).
 - **Precedence (high to low):**
-  - `ENDPOINT_URL`, `OAUTH_TOKEN_URL`, `OAUTH_SCOPES`: explicit code/XML override -> `DV_{CTX}_{ENV}_*` -> `DV_{ENV}_*`.
-  - `OAUTH_CLIENT_ID` & `OAUTH_CLIENT_SECRET` (**atomic pair**): explicit code/XML override -> `DV_{CTX}_{ENV}_*` -> `DV_{CTX}_*` (context-scoped across environments) -> `DV_{ENV}_*` (environment-wide host default). If *either* `OAUTH_CLIENT_ID` or `OAUTH_CLIENT_SECRET` is set at a higher tier, resolution stops at that tier and fails fast if the other half is missing (credentials are never mixed across tiers).
+  - `ENDPOINT_URL`, `OAUTH_TOKEN_URL`, `OAUTH_SCOPES`: explicit code/XML override -> direct `DV_{CTX}_{ENV}_*` env var -> key inside `DV_{CTX}_{ENV}_CONF` -> `DV_{ENV}_*`.
+  - `OAUTH_CLIENT_ID` & `OAUTH_CLIENT_SECRET` (**atomic pair**): explicit code/XML override -> Tier 1 (`DV_{CTX}_{ENV}_*` env var -> `DV_{CTX}_{ENV}_CONF`) -> Tier 2 (`DV_{CTX}_*`) -> Tier 3 (`DV_{ENV}_*`). If *either* `OAUTH_CLIENT_ID` or `OAUTH_CLIENT_SECRET` is set at a higher tier, resolution stops at that tier and fails fast if the other half is missing (credentials are never mixed across tiers).
+- **Encrypted `.envx` configuration files (`DV_{CTX}_{ENV}_CONF`):**
+  - Files ending in `.envx` are decrypted fail-closed and verified against `{CTX}|{ENV}` scope (`dpapi-local-machine` on Windows or `masterkey-a256cbc-hs256` cross-platform); plaintext `.env` files are parsed directly.
+  - On Windows IIS, `dotvault env apply --encrypt-output <dir>` writes `.envx` preserving `<dir>`'s inherited NTFS ACLs so a server admin can encrypt with Windows DPAPI `LocalMachine` while a separate `IIS AppPool\<name>` identity reads and decrypts it at runtime (grant folder read access only to the target AppPool + Administrators/SYSTEM, then recycle the AppPool).
 
 | Variable | Fallback Chain | Description |
 |---|---|---|
-| `DV_{CTX}_{ENV}_ENDPOINT_URL` | `DV_{ENV}_ENDPOINT_URL` | DotVault server base URL (supports sub-paths, e.g., `https://stage.host.com/DotVault`). Required in remote mode unless configured in code/XML. |
-| `DV_{CTX}_{ENV}_OAUTH_TOKEN_URL` | `DV_{ENV}_OAUTH_TOKEN_URL` | OAuth 2.0 `client_credentials` token endpoint URL. |
-| `DV_{CTX}_{ENV}_OAUTH_CLIENT_ID` | `DV_{CTX}_OAUTH_CLIENT_ID` -> `DV_{ENV}_OAUTH_CLIENT_ID` | OAuth `client_id` (resolved atomically with `OAUTH_CLIENT_SECRET`). Use `DV_{ENV}_OAUTH_CLIENT_*` only on dedicated hosts or with a shared least-privilege `ContextClient` (never an `AdminClient`). |
-| `DV_{CTX}_{ENV}_OAUTH_CLIENT_SECRET` | `DV_{CTX}_OAUTH_CLIENT_SECRET` -> `DV_{ENV}_OAUTH_CLIENT_SECRET` | OAuth `client_secret` (resolved atomically with `OAUTH_CLIENT_ID`). |
-| `DV_{CTX}_{ENV}_OAUTH_SCOPES` | `DV_{ENV}_OAUTH_SCOPES` | Optional space-delimited OAuth scopes. |
-| `DV_{CTX}_{ENV}_LOCAL_SECRETS` | `DV_{CTX}_LOCAL_SECRETS` *(only when `{ENV}` is empty)* | Path to a local JSON secrets file for offline development (bypasses remote endpoint and OAuth). **Strictly environment-gated:** honored only when the effective environment is `Local`, `Development`, or empty; ignored in `Staging`, `Production`, and all other environments. |
+| `DV_{CTX}_{ENV}_CONF` | *(none — fail-closed if set)* | Path to a plaintext `.env` or encrypted `.envx` file containing unprefixed `DotVault.Client` keys (`ENDPOINT_URL`, `OAUTH_TOKEN_URL`, `OAUTH_CLIENT_ID`, `OAUTH_CLIENT_SECRET`, `OAUTH_SCOPES`, `LOCAL_SECRETS`). Exported by `dotvault env apply`. |
+| `DV_{CTX}_{ENV}_MASTER_KEY` / `DV_{CTX}_{ENV}_MASTER_KEY_FILE` | `DV_{ENV}_MASTER_KEY(_FILE)` -> `DV_MASTER_KEY(_FILE)` | Base64-encoded 256-bit (32-byte) master key (inline or UTF-8 file path, mutually exclusive within each tier) used to decrypt `masterkey-a256cbc-hs256` `.envx` files. |
+| `DV_{CTX}_{ENV}_ENDPOINT_URL` | `DV_{CTX}_{ENV}_CONF` -> `DV_{ENV}_ENDPOINT_URL` | DotVault server base URL (supports sub-paths, e.g., `https://stage.host.com/DotVault`). Required in remote mode unless configured in code/XML. |
+| `DV_{CTX}_{ENV}_OAUTH_TOKEN_URL` | `DV_{CTX}_{ENV}_CONF` -> `DV_{ENV}_OAUTH_TOKEN_URL` | OAuth 2.0 `client_credentials` token endpoint URL. |
+| `DV_{CTX}_{ENV}_OAUTH_CLIENT_ID` | `DV_{CTX}_{ENV}_CONF` -> `DV_{CTX}_OAUTH_CLIENT_ID` -> `DV_{ENV}_OAUTH_CLIENT_ID` | OAuth `client_id` (resolved atomically with `OAUTH_CLIENT_SECRET`). Use `DV_{ENV}_OAUTH_CLIENT_*` only on dedicated hosts or with a shared least-privilege `ContextClient` (never an `AdminClient`). |
+| `DV_{CTX}_{ENV}_OAUTH_CLIENT_SECRET` | `DV_{CTX}_{ENV}_CONF` -> `DV_{CTX}_OAUTH_CLIENT_SECRET` -> `DV_{ENV}_OAUTH_CLIENT_SECRET` | OAuth `client_secret` (resolved atomically with `OAUTH_CLIENT_ID`). |
+| `DV_{CTX}_{ENV}_OAUTH_SCOPES` | `DV_{CTX}_{ENV}_CONF` -> `DV_{ENV}_OAUTH_SCOPES` | Optional space-delimited OAuth scopes. |
+| `DV_{CTX}_{ENV}_LOCAL_SECRETS` | `DV_{CTX}_{ENV}_CONF` *(Local/Dev only)* / `DV_{CTX}_LOCAL_SECRETS` *(when `{ENV}` is empty)* | Path to a local JSON secrets file for offline development (bypasses remote endpoint and OAuth). **Strictly environment-gated:** honored only when the effective environment is `Local`, `Development`, or empty (`_CONF` requires `Local`/`Development`); ignored in `Staging`, `Production`, and all other environments. |
 
 Example for context `Acme.OrdersApi` in `Production` (sharing host-level defaults across apps on the same server):
 
@@ -377,6 +385,8 @@ Target resolution precedence (high to low): **CLI flags** (`--profile`, `--endpo
 | `DOTVAULT_CLI_OAUTH_CLIENT_ID` | Selected profile `clientId` | OAuth `client_id` for `client_credentials` login. |
 | `DOTVAULT_CLI_OAUTH_CLIENT_SECRET` | Selected profile DPAPI-protected secret | OAuth `client_secret` for `client_credentials` login (useful in CI runners or non-Windows hosts). |
 | `DOTVAULT_CLI_OAUTH_SCOPES` | Selected profile `scopes` | Optional space-delimited OAuth scopes. |
+| `DOTVAULT_CLI_CONF_MASTER_KEY` | *(none)* | Base64-encoded 256-bit (32-byte) master key for `dotvault env apply --encrypt-output ... --kms masterkey`. Mutually exclusive with `DOTVAULT_CLI_CONF_MASTER_KEY_FILE` (overridden by `--master-key-file`). |
+| `DOTVAULT_CLI_CONF_MASTER_KEY_FILE` | *(none)* | Path to a UTF-8 file containing the base64 32-byte master key for `dotvault env apply --encrypt-output ... --kms masterkey` (overridden by `--master-key-file`). |
 
 ## Documentation (`.docs/`)
 
@@ -384,7 +394,7 @@ Authoritative design and contributor documentation lives in [`.docs/README.md`](
 
 - [Domain Ontology & Glossary](.docs/domain-ontology.md) — Core entities, secret/KEK lifecycles, input normalization, envelope wire layout, and KMS reflection contract.
 - [Features & Known Challenges](.docs/features-and-challenges.md) — Milestone status matrix and technical mitigations (DPAPI, dual migrations, cache vs KEK expiry, sub-path/proxy hosting, `.NET Framework 4.7.2`).
-- [Architectural Decision Log](.docs/decisions.md) — ADRs (`ADR-001`–`ADR-015`), config precedence, migration strategy, and approved OSS package list.
+- [Architectural Decision Log](.docs/decisions.md) — ADRs (`ADR-001`–`ADR-017`), config precedence, migration strategy, and approved OSS package list.
 - [Coding Standards & Testing Guide](.docs/code-style.md) — CQS/SRP, 20-line method cap, `Result<T>`/`Error` pattern, `DotVaultDbContext` extensions, security checklist, and testing strategy.
 
 ## License

@@ -387,6 +387,42 @@ public sealed class DotVaultConfigurationBuilderTests : IDisposable
         }
     }
 
+    [Fact]
+    public void LoadsConfigurationFromDpapiEncryptedConfFile()
+    {
+        var contextName = "ConfDpapi" + Guid.NewGuid().ToString("N").Substring(0, 8);
+        var secretsFile = WriteE2ESecretsFile(contextName);
+        var scope = $"{contextName.ToUpperInvariant()}|DEVELOPMENT";
+        var raw = System.Text.Encoding.UTF8.GetBytes($"LOCAL_SECRETS=\"{secretsFile.Replace("\\", "\\\\")}\"");
+        var entropy = System.Text.Encoding.UTF8.GetBytes($"dotvault-envx-v1|dpapi-local-machine|{scope}");
+        var cipher = System.Security.Cryptography.ProtectedData.Protect(raw, entropy, System.Security.Cryptography.DataProtectionScope.LocalMachine);
+        var envxPath = Path.Combine(_tempDir, "conf-dev.envx");
+        File.WriteAllText(envxPath, $$"""{"v":1,"alg":"dpapi-local-machine","scope":"{{scope}}","ct":"{{DotVault.Client.Internal.WirePayloadCipher.EncodeBase64Url(cipher)}}"}""");
+
+        var envVars = new Dictionary<string, string?>(StringComparer.Ordinal)
+        {
+            ["DOTNET_ENVIRONMENT"] = "Development",
+            [$"DV_{contextName.ToUpperInvariant()}_DEVELOPMENT_CONF"] = envxPath
+        };
+
+        var builder = new DotVaultConfigurationBuilder
+        {
+            EnvironmentReaderOverride = k => envVars.TryGetValue(k, out var v) ? v : null
+        };
+        builder.Initialize("DotVault", new NameValueCollection { ["context"] = contextName, ["path"] = "/" });
+        try
+        {
+            var section = new AppSettingsSection();
+            section.Settings.Add("ApiUrl", "${API_URL}");
+            builder.ProcessConfigurationSection(section);
+            Assert.Equal("https://api.dev.example", section.Settings["ApiUrl"].Value);
+        }
+        finally
+        {
+            SharedClientRegistry.ClearForTesting();
+        }
+    }
+
     public void Dispose()
     {
         if (Directory.Exists(_tempDir))

@@ -19,6 +19,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\src\DotVault.Cli\DotVault.Cli.csproj" />
+    <ProjectReference Include="..\..\src\DotVault.Client\DotVault.Client.csproj" />
     <ProjectReference Include="..\..\src\DotVault.Server\DotVault.Server.csproj" />
   </ItemGroup>
 

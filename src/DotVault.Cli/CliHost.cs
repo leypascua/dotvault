@@ -17,7 +17,7 @@ public static class CliHost
             ["context"] = "Create, inspect, list, and delete DotVault contexts",
             ["clients"] = "Manage per-context runtime OAuth clients and IP/CIDR allowlists",
             ["secrets"] = "Push encrypted secrets to DotVault Server",
-            ["env"] = "Provision DV_* host/user environment variables for DotVault.Client applications"
+            ["env"] = "Prepare .env templates and export DV_{CTX}_{ENV}_CONF for DotVault.Client applications"
         }
     };
 

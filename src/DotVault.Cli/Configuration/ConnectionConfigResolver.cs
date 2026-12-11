@@ -21,6 +21,8 @@ public sealed class ConnectionConfigResolver
         _getEnv = getEnv ?? Environment.GetEnvironmentVariable;
     }
 
+    public string? GetEnvironmentVariable(string name) => _getEnv(name);
+
     public Result<(string? Name, string Source, CliProfileEntry? Entry)> ResolveSelectedProfile(string? explicitProfileName)
     {
         var loaded = _store.Load();

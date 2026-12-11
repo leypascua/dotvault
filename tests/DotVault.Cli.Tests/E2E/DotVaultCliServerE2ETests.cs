@@ -7,6 +7,8 @@ using System.Text.Json;
 using DotVault.Cli.Commands;
 using DotVault.Cli.Configuration;
 using DotVault.Cli.Core;
+using DotVault.Cli.Crypto;
+using DotVault.Client;
 using DotVault.Server.Data.Persistence;
 using DotVault.Server.Features.Secrets;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
@@ -192,24 +194,46 @@ public sealed class DotVaultCliServerE2ETests : IAsyncLifetime
             "context", "delete", "Acme.OrdersApi", "--force");
         Assert.Equal(0, deleteWithForce.ExitCode);
 
-        // 6. Provision DV_* host environment variables via `env apply`
+        // 6. Prepare template via `env prep` and export encrypted `DV_{CTX}_{ENV}_CONF` via `env apply --encrypt-output`
         var envFile = Path.Combine(_tempDir, "orders-staging.env");
-        File.WriteAllText(envFile, """
-            ENDPOINT_URL=https://staging.vault.test/DotVault
+        var envPrep = await RunCliAsync(cliConfigDir, httpClient, envVars, recordedHostEnv,
+            "env", "prep", "--context", "Acme.OrdersApi", "--env", "Staging", "--output", envFile);
+        Assert.Equal(0, envPrep.ExitCode);
+        Assert.True(File.Exists(envFile));
+        var preppedContent = File.ReadAllText(envFile);
+        Assert.Contains($"ENDPOINT_URL={_stagingServer.PublicBaseUrl}", preppedContent, StringComparison.Ordinal);
+        Assert.Contains($"OAUTH_TOKEN_URL={_stagingServer.TokenUrl}", preppedContent, StringComparison.Ordinal);
+        Assert.DoesNotContain(_stagingServer.AdminClientSecret, preppedContent, StringComparison.Ordinal);
+
+        File.WriteAllText(envFile, $"""
+            ENDPOINT_URL={_stagingServer.PublicBaseUrl}
+            OAUTH_TOKEN_URL={_stagingServer.TokenUrl}
             OAUTH_CLIENT_ID=orders-app
             OAUTH_CLIENT_SECRET=my-runtime-client-secret-777
             """);
 
+        var encryptedDir = Path.Combine(_tempDir, "encrypted-conf");
         var envApply = await RunCliAsync(cliConfigDir, httpClient, envVars, recordedHostEnv,
             "env", "apply", "--context", "Acme.OrdersApi", "--env", "Staging",
-            "--source", envFile, "--scope", "User", "--delete-source");
+            "--source", envFile, "--encrypt-output", encryptedDir, "--scope", "User", "--delete-source");
         Assert.Equal(0, envApply.ExitCode);
         Assert.False(File.Exists(envFile));
         Assert.DoesNotContain("my-runtime-client-secret-777", envApply.StdOut, StringComparison.Ordinal);
+
+        var expectedEnvx = Path.Combine(encryptedDir, "orders-staging.envx");
+        Assert.True(File.Exists(expectedEnvx));
+        Assert.DoesNotContain("my-runtime-client-secret-777", File.ReadAllText(expectedEnvx), StringComparison.Ordinal);
         Assert.Contains(recordedHostEnv, e =>
-            e.Name == "DV_ACME_ORDERSAPI_STAGING_OAUTH_CLIENT_SECRET" &&
-            e.Value == "my-runtime-client-secret-777" &&
+            e.Name == "DV_ACME_ORDERSAPI_STAGING_CONF" &&
+            string.Equals(e.Value, expectedEnvx, StringComparison.OrdinalIgnoreCase) &&
             e.Target == EnvironmentVariableTarget.User);
+
+        var clientSettings = new DotVaultClientSettingsBuilder()
+            .FromEnvironment("Acme.OrdersApi", "Staging")
+            .WithEnvironmentReader(k => k == "DV_ACME_ORDERSAPI_STAGING_CONF" ? expectedEnvx : null)
+            .Build();
+        Assert.Equal("orders-app", clientSettings.OAuthOptions!.ClientId);
+        Assert.Equal("my-runtime-client-secret-777", clientSettings.OAuthOptions.ClientSecret);
 
         // 7. Switch active profile with `profile use` and remove staging profile
         var switchToProd = await RunCliAsync(cliConfigDir, httpClient, envVars, recordedHostEnv, "profile", "use", "prod");
@@ -367,6 +391,89 @@ public sealed class DotVaultCliServerE2ETests : IAsyncLifetime
             "/api/v1/contexts/Orders.Api/environments/Production/secrets/versions?path=/&key=ROTATING_TOKEN");
         Assert.Single(stableVersions!.Versions);
         Assert.Equal(2, rotatingVersions!.Versions.Count);
+    }
+
+    [Fact]
+    public async Task EnvPrepAndEnvApply_PlaintextAndMasterKeyFlows_EnforceGuardsAndInteroperateWithClient()
+    {
+        var cliConfigDir = Path.Combine(_tempDir, ".dotvault-env-conf");
+        var envVars = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);
+        var recordedHostEnv = new List<(string Name, string Value, EnvironmentVariableTarget Target)>();
+        using var routerHandler = new MultiServerBridgeHandler([_stagingServer, _prodServer]);
+        using var httpClient = new HttpClient(routerHandler);
+
+        var sourcePath = Path.Combine(_tempDir, "orders-prod.env");
+        var prep1 = await RunCliAsync(cliConfigDir, httpClient, envVars, recordedHostEnv,
+            "env", "prep", "--context", "Acme.OrdersApi", "--env", "Production", "--output", sourcePath);
+        Assert.Equal(0, prep1.ExitCode);
+
+        // Refuses to overwrite existing template without --force
+        var prepExists = await RunCliAsync(cliConfigDir, httpClient, envVars, recordedHostEnv,
+            "env", "prep", "--context", "Acme.OrdersApi", "--env", "Production", "--output", sourcePath);
+        Assert.Equal(1, prepExists.ExitCode);
+        Assert.Contains("FileAlreadyExists", prepExists.StdErr, StringComparison.Ordinal);
+
+        File.WriteAllText(sourcePath, """
+            ENDPOINT_URL=https://prod.vault.test
+            OAUTH_TOKEN_URL=https://prod.vault.test/oauth/token
+            OAUTH_CLIENT_ID=orders-prod-client
+            OAUTH_CLIENT_SECRET=masterkey-protected-secret-999
+            """);
+
+        // Plaintext mode rejects --delete-source so DV_*_CONF never points to a deleted file
+        var badDelete = await RunCliAsync(cliConfigDir, httpClient, envVars, recordedHostEnv,
+            "env", "apply", "--context", "Acme.OrdersApi", "--env", "Production",
+            "--source", sourcePath, "--delete-source");
+        Assert.Equal(1, badDelete.ExitCode);
+        Assert.Contains("DeleteSourceRequiresEncryptOutput", badDelete.StdErr, StringComparison.Ordinal);
+
+        // Plaintext mode sets DV_{CTX}_{ENV}_CONF to absolute path of --source
+        var plainApply = await RunCliAsync(cliConfigDir, httpClient, envVars, recordedHostEnv,
+            "env", "apply", "--context", "Acme.OrdersApi", "--env", "Production",
+            "--source", sourcePath, "--scope", "User");
+        Assert.Equal(0, plainApply.ExitCode);
+        Assert.Contains(recordedHostEnv, e =>
+            e.Name == "DV_ACME_ORDERSAPI_PRODUCTION_CONF" &&
+            string.Equals(e.Value, Path.GetFullPath(sourcePath), StringComparison.OrdinalIgnoreCase));
+
+        // MasterKey mode + --dry-run writes nothing
+        var keyBase64 = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32));
+        var keyFile = Path.Combine(_tempDir, "conf-master.key");
+        File.WriteAllText(keyFile, keyBase64);
+        var mkDestDir = Path.Combine(_tempDir, "mk-conf");
+
+        var dryRun = await RunCliAsync(cliConfigDir, httpClient, envVars, recordedHostEnv,
+            "env", "apply", "--context", "Acme.OrdersApi", "--env", "Production",
+            "--source", sourcePath, "--encrypt-output", mkDestDir, "--kms", "masterkey",
+            "--master-key-file", keyFile, "--dry-run", "--delete-source");
+        Assert.Equal(0, dryRun.ExitCode);
+        Assert.False(Directory.Exists(mkDestDir));
+        Assert.True(File.Exists(sourcePath));
+
+        // MasterKey mode + --export sh + --delete-source encrypts .envx, deletes source, prints clean export line
+        var mkExport = await RunCliAsync(cliConfigDir, httpClient, envVars, recordedHostEnv,
+            "env", "apply", "--context", "Acme.OrdersApi", "--env", "Production",
+            "--source", sourcePath, "--encrypt-output", mkDestDir, "--kms", "masterkey",
+            "--master-key-file", keyFile, "--export", "sh", "--delete-source");
+        Assert.Equal(0, mkExport.ExitCode);
+        Assert.False(File.Exists(sourcePath));
+        var expectedEnvx = Path.Combine(mkDestDir, "orders-prod.envx");
+        Assert.True(File.Exists(expectedEnvx));
+        Assert.Equal($"export DV_ACME_ORDERSAPI_PRODUCTION_CONF='{expectedEnvx}'", mkExport.StdOut.Trim());
+
+        // Verify DotVault.Client decrypts the CLI-produced masterkey .envx
+        var clientEnv = new Dictionary<string, string?>(StringComparer.Ordinal)
+        {
+            ["DV_ACME_ORDERSAPI_PRODUCTION_CONF"] = expectedEnvx,
+            ["DV_PRODUCTION_MASTER_KEY_FILE"] = keyFile
+        };
+        var clientSettings = new DotVaultClientSettingsBuilder()
+            .FromEnvironment("Acme.OrdersApi", "Production")
+            .WithEnvironmentReader(k => clientEnv.GetValueOrDefault(k))
+            .Build();
+        Assert.Equal("https://prod.vault.test/", clientSettings.HostUri!.AbsoluteUri);
+        Assert.Equal("orders-prod-client", clientSettings.OAuthOptions!.ClientId);
+        Assert.Equal("masterkey-protected-secret-999", clientSettings.OAuthOptions.ClientSecret);
     }
 
     private static Task<CliRunResult> RunCliAsync(

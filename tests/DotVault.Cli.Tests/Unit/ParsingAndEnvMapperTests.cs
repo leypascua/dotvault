@@ -1,4 +1,7 @@
+using System.Security.Cryptography;
+using DotVault.Cli.Crypto;
 using DotVault.Cli.Parsing;
+using DotVault.Client;
 using Xunit;
 
 namespace DotVault.Cli.Tests.Unit;
@@ -64,100 +67,170 @@ public sealed class ParsingAndEnvMapperTests : IDisposable
     }
 
     [Fact]
-    public void EnvVariableMapper_MapsContextAndEnvironmentVariables_AndWarnsOnProdLocalSecrets()
+    public void EnvVariableMapper_ValidatesSource_BuildsConfVar_AndWarnsOnProdLocalSecrets()
     {
         var entries = new Dictionary<string, string>
         {
             ["ENDPOINT_URL"] = "https://vault.prod.internal/DotVault",
+            ["OAUTH_TOKEN_URL"] = "https://idp.prod/token",
             ["OAUTH_CLIENT_ID"] = "orders-api",
             ["OAUTH_CLIENT_SECRET"] = "client-secret-xyz",
-            ["LOCAL_SECRETS"] = "./secrets.json",
-            ["DV_PRODUCTION_OAUTH_TOKEN_URL"] = "https://idp.prod/token"
+            ["LOCAL_SECRETS"] = "./secrets.json"
         };
 
-        var mapped = EnvVariableMapper.Map("Acme.OrdersApi", "Production", entries, allowUnknown: false);
-        Assert.True(mapped.IsSuccess);
-        Assert.Single(mapped.Value.Warnings);
-        Assert.Contains("LOCAL_SECRETS", mapped.Value.Warnings[0], StringComparison.Ordinal);
+        var validated = EnvVariableMapper.ValidateSource("Acme.OrdersApi", "Production", entries, allowUnknown: false);
+        Assert.True(validated.IsSuccess);
+        Assert.Equal("DV_ACME_ORDERSAPI_PRODUCTION_CONF", validated.Value.ConfVariableName);
+        Assert.Single(validated.Value.Warnings);
+        Assert.Contains("LOCAL_SECRETS", validated.Value.Warnings[0], StringComparison.Ordinal);
 
-        var dict = mapped.Value.Variables.ToDictionary(v => v.TargetName, v => v);
-        Assert.Equal("https://vault.prod.internal/DotVault", dict["DV_ACME_ORDERSAPI_PRODUCTION_ENDPOINT_URL"].Value);
-        Assert.Equal("orders-api", dict["DV_ACME_ORDERSAPI_PRODUCTION_OAUTH_CLIENT_ID"].Value);
-        Assert.True(dict["DV_ACME_ORDERSAPI_PRODUCTION_OAUTH_CLIENT_SECRET"].IsSensitive);
-        Assert.Equal("https://idp.prod/token", dict["DV_PRODUCTION_OAUTH_TOKEN_URL"].Value);
-
-        var psScript = EnvVariableMapper.RenderExportScript("powershell", mapped.Value.Variables, "Machine");
+        var psScript = EnvVariableMapper.RenderExportScript("powershell", validated.Value.ConfVariableName, @"C:\DotVault\orders.envx", "Machine");
         Assert.True(psScript.IsSuccess);
-        Assert.Contains("DV_ACME_ORDERSAPI_PRODUCTION_ENDPOINT_URL", psScript.Value, StringComparison.Ordinal);
-        Assert.Contains("'Machine'", psScript.Value, StringComparison.Ordinal);
+        Assert.Equal(
+            @"[System.Environment]::SetEnvironmentVariable('DV_ACME_ORDERSAPI_PRODUCTION_CONF', 'C:\DotVault\orders.envx', 'Machine')",
+            psScript.Value);
+
+        var shScript = EnvVariableMapper.RenderExportScript("sh", validated.Value.ConfVariableName, "/etc/dotvault/orders.envx", "User");
+        Assert.True(shScript.IsSuccess);
+        Assert.Equal("export DV_ACME_ORDERSAPI_PRODUCTION_CONF='/etc/dotvault/orders.envx'", shScript.Value);
     }
 
     [Fact]
-    public void EnvVariableMapper_RejectsUnknownUnprefixedKeysByDefault_AndAllowsEnvironmentDefaults()
+    public void EnvVariableMapper_RejectsUnknownAndPrefixedKeysByDefault()
     {
-        var unknown = EnvVariableMapper.Map("Acme.OrdersApi", "Staging", new Dictionary<string, string>
+        var unknown = EnvVariableMapper.ValidateSource("Acme.OrdersApi", "Staging", new Dictionary<string, string>
         {
             ["OAUTH_CLINET_ID"] = "typo"
         }, allowUnknown: false);
         Assert.True(unknown.IsFailure);
         Assert.Equal("UnknownEnvKey", unknown.Error.Code);
 
-        var envDefaults = EnvVariableMapper.Map(null, "Staging", new Dictionary<string, string>
+        var prefixed = EnvVariableMapper.ValidateSource("Acme.OrdersApi", "Staging", new Dictionary<string, string>
         {
-            ["ENDPOINT_URL"] = "https://staging.vault.local",
-            ["OAUTH_TOKEN_URL"] = "https://staging.idp.local/token",
-            ["OAUTH_SCOPES"] = "dotvault.read"
+            ["DV_ACME_ORDERSAPI_STAGING_ENDPOINT_URL"] = "https://vault.local"
         }, allowUnknown: false);
-        Assert.True(envDefaults.IsSuccess);
-        Assert.Contains(envDefaults.Value.Variables, v => v.TargetName == "DV_STAGING_ENDPOINT_URL");
-        Assert.Contains(envDefaults.Value.Variables, v => v.TargetName == "DV_STAGING_OAUTH_TOKEN_URL");
-        Assert.Contains(envDefaults.Value.Variables, v => v.TargetName == "DV_STAGING_OAUTH_SCOPES");
+        Assert.True(prefixed.IsFailure);
+        Assert.Equal("PrefixedKeyNotAllowed", prefixed.Error.Code);
+
+        var allowed = EnvVariableMapper.ValidateSource("Acme.OrdersApi", "Staging", new Dictionary<string, string>
+        {
+            ["CUSTOM_KEY"] = "val"
+        }, allowUnknown: true);
+        Assert.True(allowed.IsSuccess);
     }
 
     [Fact]
-    public void EnvVariableMapper_SupportsContextOnlyScope_AndRejectsEnvOnlyKeys()
+    public void EnvVariableMapper_BuildPrepTemplate_IncludesLocalSecretsOnlyInLocalOrDev()
     {
-        var valid = EnvVariableMapper.Map("Acme.OrdersApi", null, new Dictionary<string, string>
-        {
-            ["OAUTH_CLIENT_ID"] = "orders-api",
-            ["OAUTH_CLIENT_SECRET"] = "orders-secret",
-            ["LOCAL_SECRETS"] = "./secrets.json"
-        }, allowUnknown: false);
+        var devTemplate = EnvVariableMapper.BuildPrepTemplate("Acme.OrdersApi", "Development", "https://dev.vault", "https://dev.idp/token");
+        Assert.Contains("ENDPOINT_URL=https://dev.vault", devTemplate, StringComparison.Ordinal);
+        Assert.Contains("OAUTH_TOKEN_URL=https://dev.idp/token", devTemplate, StringComparison.Ordinal);
+        Assert.Contains("# LOCAL_SECRETS=./secrets.json", devTemplate, StringComparison.Ordinal);
 
-        Assert.True(valid.IsSuccess);
-        Assert.Empty(valid.Value.Warnings);
-        Assert.Contains(valid.Value.Variables, v => v.TargetName == "DV_ACME_ORDERSAPI_OAUTH_CLIENT_ID");
-        Assert.Contains(valid.Value.Variables, v => v.TargetName == "DV_ACME_ORDERSAPI_OAUTH_CLIENT_SECRET" && v.IsSensitive);
-        Assert.Contains(valid.Value.Variables, v => v.TargetName == "DV_ACME_ORDERSAPI_LOCAL_SECRETS");
-
-        var invalid = EnvVariableMapper.Map("Acme.OrdersApi", null, new Dictionary<string, string>
-        {
-            ["ENDPOINT_URL"] = "https://vault.local"
-        }, allowUnknown: false);
-        Assert.True(invalid.IsFailure);
-        Assert.Equal("UnknownEnvKey", invalid.Error.Code);
+        var prodTemplate = EnvVariableMapper.BuildPrepTemplate("Acme.OrdersApi", "Production", null, null);
+        Assert.DoesNotContain("LOCAL_SECRETS", prodTemplate, StringComparison.Ordinal);
+        Assert.Contains("DV_ACME_ORDERSAPI_PRODUCTION_CONF", prodTemplate, StringComparison.Ordinal);
     }
 
     [Fact]
-    public void EnvVariableMapper_AllowsEnvWideCredentialsWithWarning_AndRequiresScope()
+    public void EnvFileProtector_MasterKeyRoundTrip_InteroperatesWithDotVaultClient()
     {
-        var shared = EnvVariableMapper.Map(null, "Production", new Dictionary<string, string>
-        {
-            ["OAUTH_CLIENT_ID"] = "host-client",
-            ["OAUTH_CLIENT_SECRET"] = "host-secret"
-        }, allowUnknown: false);
+        var keyBase64 = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32));
+        var keyFile = Path.Combine(_tempDir, "master.key");
+        File.WriteAllText(keyFile, keyBase64);
 
-        Assert.True(shared.IsSuccess);
-        Assert.Contains(shared.Value.Variables, v => v.TargetName == "DV_PRODUCTION_OAUTH_CLIENT_ID");
-        Assert.Contains(shared.Value.Variables, v => v.TargetName == "DV_PRODUCTION_OAUTH_CLIENT_SECRET" && v.IsSensitive);
-        Assert.Single(shared.Value.Warnings);
-        Assert.Contains("DV_PRODUCTION_OAUTH_CLIENT_", shared.Value.Warnings[0], StringComparison.Ordinal);
+        const string plaintext = """
+            ENDPOINT_URL=https://vault.prod.example/DotVault
+            OAUTH_TOKEN_URL=https://idp.prod.example/token
+            OAUTH_CLIENT_ID=orders-api
+            OAUTH_CLIENT_SECRET=top-secret-client-value
+            OAUTH_SCOPES=dotvault.read
+            """;
 
-        var missingScope = EnvVariableMapper.Map(null, null, new Dictionary<string, string>
+        var encrypted = EnvFileProtector.EncryptToEnvelopeJson(
+            plaintext, "Acme.OrdersApi", "Production", EnvFileProtector.MasterKeyKms, keyFile);
+        Assert.True(encrypted.IsSuccess);
+        Assert.DoesNotContain("top-secret-client-value", encrypted.Value, StringComparison.Ordinal);
+
+        var destDir = Path.Combine(_tempDir, "out");
+        var written = EnvFileProtector.WriteEncryptedFile(destDir, Path.Combine(_tempDir, "orders-prod.env"), encrypted.Value);
+        Assert.True(written.IsSuccess);
+        Assert.EndsWith("orders-prod.envx", written.Value, StringComparison.OrdinalIgnoreCase);
+
+        var clientEnv = new Dictionary<string, string?>(StringComparer.Ordinal)
         {
-            ["OAUTH_CLIENT_ID"] = "host-client"
-        }, allowUnknown: false);
-        Assert.True(missingScope.IsFailure);
-        Assert.Equal("MissingScope", missingScope.Error.Code);
+            ["DV_ACME_ORDERSAPI_PRODUCTION_CONF"] = written.Value,
+            ["DV_ACME_ORDERSAPI_PRODUCTION_MASTER_KEY_FILE"] = keyFile
+        };
+        var settings = new DotVaultClientSettingsBuilder()
+            .FromEnvironment("Acme.OrdersApi", "Production")
+            .WithEnvironmentReader(k => clientEnv.GetValueOrDefault(k))
+            .Build();
+
+        Assert.Equal("https://vault.prod.example/DotVault", settings.HostUri!.AbsoluteUri);
+        Assert.Equal("https://idp.prod.example/token", settings.OAuthOptions!.TokenUrl);
+        Assert.Equal("orders-api", settings.OAuthOptions.ClientId);
+        Assert.Equal("top-secret-client-value", settings.OAuthOptions.ClientSecret);
+        Assert.Equal("dotvault.read", settings.OAuthOptions.Scope);
+    }
+
+    [Fact]
+    public void EnvFileProtector_DpapiRoundTrip_InteroperatesWithDotVaultClientOnWindows()
+    {
+        if (!OperatingSystem.IsWindows())
+            return;
+
+        const string plaintext = """
+            ENDPOINT_URL=https://vault.stage.example
+            OAUTH_TOKEN_URL=https://idp.stage.example/token
+            OAUTH_CLIENT_ID=orders-stage
+            OAUTH_CLIENT_SECRET=dpapi-secret-value
+            """;
+
+        var encrypted = EnvFileProtector.EncryptToEnvelopeJson(
+            plaintext, "Acme.OrdersApi", "Staging", EnvFileProtector.DpapiKms);
+        Assert.True(encrypted.IsSuccess);
+        Assert.DoesNotContain("dpapi-secret-value", encrypted.Value, StringComparison.Ordinal);
+
+        var destDir = Path.Combine(_tempDir, "dpapi-out");
+        var written = EnvFileProtector.WriteEncryptedFile(destDir, Path.Combine(_tempDir, ".env"), encrypted.Value);
+        Assert.True(written.IsSuccess);
+        Assert.EndsWith(".env.envx", written.Value, StringComparison.OrdinalIgnoreCase);
+
+        var clientEnv = new Dictionary<string, string?>(StringComparer.Ordinal)
+        {
+            ["DV_ACME_ORDERSAPI_STAGING_CONF"] = written.Value
+        };
+        var settings = new DotVaultClientSettingsBuilder()
+            .FromEnvironment("Acme.OrdersApi", "Staging")
+            .WithEnvironmentReader(k => clientEnv.GetValueOrDefault(k))
+            .Build();
+
+        Assert.Equal("https://vault.stage.example/", settings.HostUri!.AbsoluteUri);
+        Assert.Equal("orders-stage", settings.OAuthOptions!.ClientId);
+        Assert.Equal("dpapi-secret-value", settings.OAuthOptions.ClientSecret);
+    }
+
+    [Fact]
+    public void EnvFileProtector_RejectsBothEnvAndFileMasterKeyAndInvalidKeyLength()
+    {
+        var keyBase64 = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32));
+        var bothVars = new Dictionary<string, string?>
+        {
+            [EnvFileProtector.MasterKeyEnvVar] = keyBase64,
+            [EnvFileProtector.MasterKeyFileEnvVar] = Path.Combine(_tempDir, "k.key")
+        };
+
+        var conflict = EnvFileProtector.ValidateMasterKeySource(null, k => bothVars.GetValueOrDefault(k));
+        Assert.True(conflict.IsFailure);
+        Assert.Equal("InvalidConfMasterKey", conflict.Error.Code);
+
+        var shortKey = new Dictionary<string, string?>
+        {
+            [EnvFileProtector.MasterKeyEnvVar] = Convert.ToBase64String(new byte[16])
+        };
+        var invalidLen = EnvFileProtector.ValidateMasterKeySource(null, k => shortKey.GetValueOrDefault(k));
+        Assert.True(invalidLen.IsFailure);
+        Assert.Equal("InvalidConfMasterKey", invalidLen.Error.Code);
     }
 }
