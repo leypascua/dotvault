@@ -84,8 +84,11 @@ public sealed class SecretsClient
     {
         var baseUrl = RequireHostUri();
         var url = BuildGetUrl(baseUrl, target);
-        var dto = await _transport.GetAuthorizedJsonAsync<SecretValueDto>(
-            url, _tokenManager, $"Get secret '{target.Path}:{target.Key}'", ct).ConfigureAwait(false);
+        var aad = WirePayloadCipher.BuildAad(
+            WireTransportConstants.DirectionGetResponse, target.Context.Normalized, target.Environment.Normalized);
+        var dto = await _transport.GetEncryptedAuthorizedJsonAsync<SecretValueDto>(
+            url, aad, _tokenManager, _settings.RequireWireEncryption,
+            $"Get secret '{target.Path}:{target.Key}'", ct).ConfigureAwait(false);
 
         return new DotVaultSecret
         {
@@ -103,8 +106,11 @@ public sealed class SecretsClient
     {
         var baseUrl = RequireHostUri();
         var url = BuildListUrl(baseUrl, target);
-        var dto = await _transport.GetAuthorizedJsonAsync<PathSecretsDto>(
-            url, _tokenManager, $"List secrets at '{target.Path}'", ct).ConfigureAwait(false);
+        var aad = WirePayloadCipher.BuildAad(
+            WireTransportConstants.DirectionListResponse, target.Context.Normalized, target.Environment.Normalized);
+        var dto = await _transport.GetEncryptedAuthorizedJsonAsync<PathSecretsDto>(
+            url, aad, _tokenManager, _settings.RequireWireEncryption,
+            $"List secrets at '{target.Path}'", ct).ConfigureAwait(false);
 
         return dto.Secrets
             .Select(kv => new DotVaultSecret

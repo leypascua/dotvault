@@ -14,6 +14,19 @@ public sealed class DotVaultServerOptions
     public CacheOptions Cache { get; set; } = new();
     public AuthOptions Auth { get; set; } = new();
     public KeyManagementOptions KeyManagement { get; set; } = new();
+    public TransportEncryptionOptions TransportEncryption { get; set; } = new();
+}
+
+public sealed class TransportEncryptionOptions
+{
+    public const string ModeOptional = "Optional";
+    public const string ModeRequired = "Required";
+
+    public string Mode { get; set; } = ModeOptional;
+    public int KeyRotationHours { get; set; } = 24;
+    public int KeyGraceMinutes { get; set; } = 15;
+
+    public bool IsRequired => string.Equals(Mode, ModeRequired, StringComparison.OrdinalIgnoreCase);
 }
 
 public sealed class DatabaseOptions
@@ -69,6 +82,7 @@ public sealed class DotVaultServerOptionsValidator(IConfiguration configuration)
         ValidateCache(options.Cache, failures);
         ValidateOAuth(options.Auth.OAuth, failures);
         ValidateKeyManagement(options.KeyManagement, failures);
+        ValidateTransportEncryption(options.TransportEncryption, failures);
         return failures.Count == 0 ? ValidateOptionsResult.Success : ValidateOptionsResult.Fail(failures);
     }
 
@@ -116,6 +130,19 @@ public sealed class DotVaultServerOptionsValidator(IConfiguration configuration)
 
         if (kms.KekLifetimeDays < 1)
             failures.Add("DotVault:Server:KeyManagement:KekLifetimeDays must be >= 1.");
+    }
+
+    private static void ValidateTransportEncryption(TransportEncryptionOptions transport, List<string> failures)
+    {
+        if (!string.Equals(transport.Mode, TransportEncryptionOptions.ModeOptional, StringComparison.OrdinalIgnoreCase) &&
+            !string.Equals(transport.Mode, TransportEncryptionOptions.ModeRequired, StringComparison.OrdinalIgnoreCase))
+            failures.Add("DotVault:Server:TransportEncryption:Mode must be 'Optional' or 'Required'.");
+
+        if (transport.KeyRotationHours is < 1 or > 720)
+            failures.Add("DotVault:Server:TransportEncryption:KeyRotationHours must be between 1 and 720.");
+
+        if (transport.KeyGraceMinutes is < 0 or > 1440)
+            failures.Add("DotVault:Server:TransportEncryption:KeyGraceMinutes must be between 0 and 1440.");
     }
 
     private static void RequireNonEmpty(string? value, string path, List<string> failures)

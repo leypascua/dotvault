@@ -2,8 +2,11 @@ using DotVault.KeyManagement;
 using DotVault.Server.Auth;
 using DotVault.Server.Caching;
 using DotVault.Server.Common;
+using DotVault.Server.Configuration;
+using DotVault.Server.Crypto;
 using DotVault.Server.Data.Persistence;
 using DotVault.Server.Http;
+using Microsoft.Extensions.Options;
 
 namespace DotVault.Server.Features.Secrets;
 
@@ -11,9 +14,16 @@ public static class SecretEndpoints
 {
     public static IEndpointRouteBuilder MapSecretEndpoints(this IEndpointRouteBuilder app)
     {
+        MapTransportKeyEndpoint(app);
         MapAdminSecretEndpoints(app);
         MapReadSecretEndpoint(app);
         return app;
+    }
+
+    private static void MapTransportKeyEndpoint(IEndpointRouteBuilder app)
+    {
+        app.MapGet("/api/v1/transport-key", HandleGetTransportKey)
+            .RequireAuthorization(OAuthSetup.AuthenticatedPolicyName);
     }
 
     private static void MapAdminSecretEndpoints(IEndpointRouteBuilder app)
@@ -22,9 +32,7 @@ public static class SecretEndpoints
             .RequireAuthorization(OAuthSetup.AdminPolicyName);
 
         group.MapPut("/", HandleUpsertAsync);
-        group.MapPost("/bulk", async (string context, string environment, BulkPushSecretsRequest req,
-            DotVaultDbContext db, IKeyManagementProvider kms, SecretMemoryCache cache, TimeProvider clock, CancellationToken ct) =>
-            (await SecretCommandHandlers.BulkPushAsync(context, environment, req, db, kms, cache, clock, ct)).ToHttpResult());
+        group.MapPost("/bulk", HandleBulkPushAsync);
 
         group.MapDelete("/", async (string context, string environment, string? path, string? key,
             DotVaultDbContext db, SecretMemoryCache cache, TimeProvider clock, CancellationToken ct) =>
@@ -50,18 +58,31 @@ public static class SecretEndpoints
             .AddEndpointFilter<SecretReadAccessFilter>();
     }
 
+    private static IResult HandleGetTransportKey(HttpContext httpContext, ServerTransportKeyRing keyRing)
+    {
+        httpContext.Response.Headers.CacheControl = "no-store";
+        return Results.Ok(keyRing.GetActivePublicKey());
+    }
+
     private static async Task<IResult> HandleUpsertAsync(
         string context,
         string environment,
-        UpsertSecretRequest req,
         HttpContext httpContext,
         DotVaultDbContext db,
         IKeyManagementProvider kms,
         SecretMemoryCache cache,
+        ServerTransportKeyRing keyRing,
+        IOptions<DotVaultServerOptions> options,
         TimeProvider clock,
         CancellationToken ct)
     {
-        var result = await SecretCommandHandlers.UpsertSecretAsync(context, environment, req, db, kms, cache, clock, ct);
+        var request = await SecretWireTransport.ReadWriteRequestAsync<UpsertSecretRequest>(
+            httpContext, WireTransportConstants.DirectionUpsertRequest, context, environment,
+            keyRing, options.Value.TransportEncryption, ct);
+        if (request.IsFailure)
+            return request.Error.ToProblemResult();
+
+        var result = await SecretCommandHandlers.UpsertSecretAsync(context, environment, request.Value, db, kms, cache, clock, ct);
         if (result.IsFailure)
             return result.Error.ToProblemResult();
 
@@ -73,24 +94,56 @@ public static class SecretEndpoints
             : Results.Ok(dto);
     }
 
+    private static async Task<IResult> HandleBulkPushAsync(
+        string context,
+        string environment,
+        HttpContext httpContext,
+        DotVaultDbContext db,
+        IKeyManagementProvider kms,
+        SecretMemoryCache cache,
+        ServerTransportKeyRing keyRing,
+        IOptions<DotVaultServerOptions> options,
+        TimeProvider clock,
+        CancellationToken ct)
+    {
+        var request = await SecretWireTransport.ReadWriteRequestAsync<BulkPushSecretsRequest>(
+            httpContext, WireTransportConstants.DirectionBulkRequest, context, environment,
+            keyRing, options.Value.TransportEncryption, ct);
+        if (request.IsFailure)
+            return request.Error.ToProblemResult();
+
+        return (await SecretCommandHandlers.BulkPushAsync(context, environment, request.Value, db, kms, cache, clock, ct)).ToHttpResult();
+    }
+
     private static async Task<IResult> HandleReadAsync(
         string context,
         string environment,
         string? path,
         string? key,
         int? version,
+        HttpContext httpContext,
         DotVaultDbContext db,
         IKeyManagementProvider kms,
         SecretMemoryCache cache,
+        IOptions<DotVaultServerOptions> options,
         TimeProvider clock,
         CancellationToken ct)
     {
+        var clientKey = SecretWireTransport.ResolveClientReadKey(httpContext, options.Value.TransportEncryption);
+        if (clientKey.IsFailure)
+            return clientKey.Error.ToProblemResult();
+
+        using var rsa = clientKey.Value;
         if (!string.IsNullOrWhiteSpace(key))
-            return (await SecretQueryHandlers.GetSecretAsync(context, environment, path, key, version, db, kms, cache, clock, ct)).ToHttpResult();
+        {
+            var single = await SecretQueryHandlers.GetSecretAsync(context, environment, path, key, version, db, kms, cache, clock, ct);
+            return SecretWireTransport.FormatReadResponse(single, rsa, WireTransportConstants.DirectionGetResponse, context, environment, httpContext);
+        }
 
         if (version.HasValue)
             return Error.Validation("InvalidQuery", "The 'version' query parameter requires 'key'.").ToProblemResult();
 
-        return (await SecretQueryHandlers.GetPathSecretsAsync(context, environment, path, db, kms, cache, clock, ct)).ToHttpResult();
+        var list = await SecretQueryHandlers.GetPathSecretsAsync(context, environment, path, db, kms, cache, clock, ct);
+        return SecretWireTransport.FormatReadResponse(list, rsa, WireTransportConstants.DirectionListResponse, context, environment, httpContext);
     }
 }

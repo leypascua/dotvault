@@ -24,7 +24,8 @@ public sealed class DotVaultClientSettings
         bool disposeHttpMessageHandler,
         Func<string, string?> environmentReader,
         Func<DateTimeOffset> utcNow,
-        Func<TimeSpan, CancellationToken, Task> delay)
+        Func<TimeSpan, CancellationToken, Task> delay,
+        bool requireWireEncryption = true)
     {
         HostUri = hostUri;
         DefaultContext = defaultContext;
@@ -44,6 +45,7 @@ public sealed class DotVaultClientSettings
         EnvironmentReader = environmentReader;
         UtcNow = utcNow;
         Delay = delay;
+        RequireWireEncryption = requireWireEncryption;
     }
 
     public Uri? HostUri { get; }
@@ -63,6 +65,8 @@ public sealed class DotVaultClientSettings
     public TimeSpan RetryInitialDelay => RetryPolicy.InitialDelay;
 
     public TimeSpan? CacheTtl { get; }
+
+    public bool RequireWireEncryption { get; }
 
     internal string EffectiveEnvironment { get; }
 

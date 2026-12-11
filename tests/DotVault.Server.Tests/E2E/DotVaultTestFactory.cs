@@ -21,11 +21,15 @@ public sealed class DotVaultTestFactory : WebApplicationFactory<Program>
     private readonly string? _prevConfigDir;
     private bool _migrated;
 
-    public DotVaultTestFactory()
+    public DotVaultTestFactory() : this("Optional")
+    {
+    }
+
+    internal DotVaultTestFactory(string transportEncryptionMode)
     {
         _tempDir = Path.Combine(Path.GetTempPath(), "dotvault-e2e-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(_tempDir);
-        WriteTestConfiguration(_tempDir);
+        WriteTestConfiguration(_tempDir, transportEncryptionMode);
 
         _prevAspNetEnv = Environment.GetEnvironmentVariable("ASPNETCORE_ENVIRONMENT");
         _prevConfigDir = Environment.GetEnvironmentVariable("DOTVAULT_SERVER_TESTING_CONFIGURATION");
@@ -84,7 +88,7 @@ public sealed class DotVaultTestFactory : WebApplicationFactory<Program>
             Directory.Delete(_tempDir, recursive: true);
     }
 
-    private static void WriteTestConfiguration(string dir)
+    private static void WriteTestConfiguration(string dir, string transportEncryptionMode)
     {
         var dbPath = Path.Combine(dir, "dotvault.db");
         File.WriteAllText(Path.Combine(dir, ".env.Testing"), $"""
@@ -92,6 +96,7 @@ public sealed class DotVaultTestFactory : WebApplicationFactory<Program>
             OAUTH_METADATA_ADDRESS={TestOidcServer.MetadataAddress}
             OAUTH_ISSUER={TestOidcServer.Issuer}
             DOTVAULT_KEYS_BASE={dir}
+            DOTVAULT_TRANSPORT_ENCRYPTION_MODE={transportEncryptionMode}
             """);
 
         File.WriteAllText(Path.Combine(dir, "appsettings.json"), """
@@ -118,6 +123,11 @@ public sealed class DotVaultTestFactory : WebApplicationFactory<Program>
                     "Type": "DotVault.KeyManagement.DPAPIEncodedKeyProvider,DotVault.Server",
                     "KekLifetimeDays": 90,
                     "Options": { "Path": "${DOTVAULT_KEYS_BASE}" }
+                  },
+                  "TransportEncryption": {
+                    "Mode": "${DOTVAULT_TRANSPORT_ENCRYPTION_MODE:-Optional}",
+                    "KeyRotationHours": 24,
+                    "KeyGraceMinutes": 15
                   }
                 }
               }

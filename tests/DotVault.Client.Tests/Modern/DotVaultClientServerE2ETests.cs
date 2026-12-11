@@ -95,6 +95,16 @@ public sealed class DotVaultClientServerE2ETests : IAsyncLifetime
         Assert.Equal("https://v2.ops.internal", config["API_URL"]);
         Assert.Equal("Server=prod-sql;Database=ops;", config.GetConnectionString("OpsBackendDatabase"));
 
+        // Verify raw HTTP wire responses were encrypted and never contained plaintext secrets
+        Assert.NotEmpty(bridgeHandler.CapturedSecretResponses);
+        foreach (var (mediaType, rawBody) in bridgeHandler.CapturedSecretResponses)
+        {
+            Assert.Equal("application/vnd.dotvault.encrypted+json", mediaType);
+            Assert.DoesNotContain("https://v1.ops.internal", rawBody, StringComparison.Ordinal);
+            Assert.DoesNotContain("https://v2.ops.internal", rawBody, StringComparison.Ordinal);
+            Assert.DoesNotContain("Server=prod-sql;Database=ops;", rawBody, StringComparison.Ordinal);
+        }
+
         // Disallowed IP must fail closed with 403 Forbidden DotVaultException
         using var blockedBridge = _server.CreateBridgeHandler(remoteIp: "172.16.9.9", validClientId: "ops-backend", validClientSecret: "ops-secret-123");
         using var blockedClient = new DotVaultClient(new DotVaultClientSettingsBuilder()
@@ -183,8 +193,8 @@ public sealed class DotVaultClientServerE2ETests : IAsyncLifetime
             return new JsonWebTokenHandler().CreateToken(descriptor);
         }
 
-        public HttpMessageHandler CreateBridgeHandler(string remoteIp, string validClientId, string validClientSecret) =>
-            new BridgeHandler(Server.CreateHandler(), remoteIp, validClientId, validClientSecret, MintToken);
+        public BridgeHandler CreateBridgeHandler(string remoteIp, string validClientId, string validClientSecret) =>
+            new(Server.CreateHandler(), remoteIp, validClientId, validClientSecret, MintToken);
 
         protected override void ConfigureWebHost(IWebHostBuilder builder)
         {
@@ -270,13 +280,15 @@ public sealed class DotVaultClientServerE2ETests : IAsyncLifetime
             }
         }
 
-        private sealed class BridgeHandler(
+        public sealed class BridgeHandler(
             HttpMessageHandler serverHandler,
             string remoteIp,
             string validClientId,
             string validClientSecret,
             Func<string[]?, string, string> mintToken) : DelegatingHandler(serverHandler)
         {
+            public List<(string? MediaType, string RawBody)> CapturedSecretResponses { get; } = [];
+
             protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
             {
                 if (request.RequestUri?.AbsoluteUri == TokenEndpoint)
@@ -297,7 +309,14 @@ public sealed class DotVaultClientServerE2ETests : IAsyncLifetime
 
                 request.Headers.Remove(RemoteIpHeader);
                 request.Headers.Add(RemoteIpHeader, remoteIp);
-                return await base.SendAsync(request, cancellationToken);
+                var response = await base.SendAsync(request, cancellationToken);
+                if (response.IsSuccessStatusCode && request.RequestUri?.AbsolutePath.EndsWith("/secrets", StringComparison.Ordinal) == true)
+                {
+                    var raw = await response.Content.ReadAsStringAsync(cancellationToken);
+                    CapturedSecretResponses.Add((response.Content.Headers.ContentType?.MediaType, raw));
+                }
+
+                return response;
             }
         }
 

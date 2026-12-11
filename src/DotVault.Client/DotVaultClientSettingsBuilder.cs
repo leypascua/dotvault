@@ -24,6 +24,7 @@ public sealed class DotVaultClientSettingsBuilder
     private Func<string, string?> _environmentReader = Environment.GetEnvironmentVariable;
     private Func<DateTimeOffset> _utcNow = () => DateTimeOffset.UtcNow;
     private Func<TimeSpan, CancellationToken, Task> _delay = Task.Delay;
+    private bool _requireWireEncryption = true;
 
     public DotVaultClientSettingsBuilder WithHostUri(string hostUri)
     {
@@ -114,6 +115,12 @@ public sealed class DotVaultClientSettingsBuilder
         return this;
     }
 
+    public DotVaultClientSettingsBuilder AllowPlaintextTransport(bool allow = true)
+    {
+        _requireWireEncryption = !allow;
+        return this;
+    }
+
     public DotVaultClientSettingsBuilder FromEnvironment(string context, string? environment = null)
     {
         _defaultContext = context;
@@ -152,7 +159,7 @@ public sealed class DotVaultClientSettingsBuilder
             _timeout, new RetryPolicyOptions(_maxRetries, _retryInitialDelay), _cacheTtl,
             oauth, _staticAccessToken, _tokenProvider,
             _httpClient, _disposeHttpClient, _httpMessageHandler, _disposeHttpMessageHandler,
-            _environmentReader, _utcNow, _delay);
+            _environmentReader, _utcNow, _delay, _requireWireEncryption);
     }
 
     private static string? ValidateOptionalContext(string? rawContext)

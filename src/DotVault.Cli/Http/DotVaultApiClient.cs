@@ -1,9 +1,11 @@
 using System.Net;
 using System.Net.Http.Headers;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using DotVault.Cli.Common;
 using DotVault.Cli.Configuration;
+using DotVault.Cli.Crypto;
 
 namespace DotVault.Cli.Http;
 
@@ -14,6 +16,7 @@ public sealed class DotVaultApiClient(HttpClient httpClient, OAuthTokenClient to
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
         PropertyNameCaseInsensitive = true
     };
+    private readonly Dictionary<string, TransportKeyResponseDto> _transportKeys = new(StringComparer.OrdinalIgnoreCase);
 
     public static string CombineUrl(string baseEndpoint, string relativePath) =>
         $"{baseEndpoint.TrimEnd('/')}/{relativePath.TrimStart('/')}";
@@ -80,16 +83,86 @@ public sealed class DotVaultApiClient(HttpClient httpClient, OAuthTokenClient to
             config, HttpMethod.Delete,
             $"/api/v1/contexts/{Uri.EscapeDataString(contextName)}/clients/{Uri.EscapeDataString(clientId)}", ct);
 
-    public Task<Result<BulkPushSecretsResponseDto>> BulkPushSecretsAsync(
+    public async Task<Result<BulkPushSecretsResponseDto>> BulkPushSecretsAsync(
         ResolvedConnectionConfig config,
         string contextName,
         string environment,
         BulkPushSecretsRequestDto payload,
-        CancellationToken ct = default) =>
-        SendAuthenticatedJsonAsync<BulkPushSecretsResponseDto>(
-            config, HttpMethod.Post,
-            $"/api/v1/contexts/{Uri.EscapeDataString(contextName)}/environments/{Uri.EscapeDataString(environment)}/secrets/bulk",
-            payload, ct);
+        CancellationToken ct = default)
+    {
+        var token = await tokenClient.AcquireAccessTokenAsync(config, ct);
+        if (token.IsFailure)
+            return token.Error;
+
+        var relativePath = $"/api/v1/contexts/{Uri.EscapeDataString(contextName)}/environments/{Uri.EscapeDataString(environment)}/secrets/bulk";
+        var aad = WirePayloadCipher.BuildAad(WireTransportConstants.DirectionBulkRequest, contextName, environment);
+        var attempt = await SendEncryptedBulkPushAsync(config, relativePath, token.Value.AccessToken, payload, aad, forceKeyRefresh: false, ct);
+        if (attempt.IsSuccess || !string.Equals(attempt.Error.Code, WireTransportConstants.UnknownTransportKeyErrorCode, StringComparison.Ordinal))
+            return attempt;
+
+        return await SendEncryptedBulkPushAsync(config, relativePath, token.Value.AccessToken, payload, aad, forceKeyRefresh: true, ct);
+    }
+
+    private async Task<Result<BulkPushSecretsResponseDto>> SendEncryptedBulkPushAsync(
+        ResolvedConnectionConfig config,
+        string relativePath,
+        string accessToken,
+        BulkPushSecretsRequestDto payload,
+        byte[] aad,
+        bool forceKeyRefresh,
+        CancellationToken ct)
+    {
+        var transportKey = await ResolveTransportKeyAsync(config, accessToken, forceKeyRefresh, ct);
+        if (transportKey.IsFailure)
+            return transportKey.Error;
+
+        var envelope = EncryptRequestPayload(transportKey.Value, payload, aad);
+        if (envelope.IsFailure)
+            return envelope.Error;
+
+        using var request = BuildAuthenticatedRequest(
+            config, HttpMethod.Post, relativePath, accessToken, envelope.Value, WireTransportConstants.EncryptedMediaType);
+        return await SendForJsonAsync<BulkPushSecretsResponseDto>(request, ct);
+    }
+
+    private async Task<Result<TransportKeyResponseDto>> ResolveTransportKeyAsync(
+        ResolvedConnectionConfig config,
+        string accessToken,
+        bool forceRefresh,
+        CancellationToken ct)
+    {
+        var cacheKey = config.EndpointUrl.TrimEnd('/');
+        if (!forceRefresh && _transportKeys.TryGetValue(cacheKey, out var cached) && cached.ExpiresAtUtc > DateTimeOffset.UtcNow)
+            return cached;
+
+        using var request = BuildAuthenticatedRequest(config, HttpMethod.Get, "/api/v1/transport-key", accessToken, body: null);
+        var fetched = await SendForJsonAsync<TransportKeyResponseDto>(request, ct);
+        if (fetched.IsSuccess)
+            _transportKeys[cacheKey] = fetched.Value;
+
+        return fetched;
+    }
+
+    private static Result<EncryptedWireEnvelopeDto> EncryptRequestPayload<T>(
+        TransportKeyResponseDto transportKey,
+        T payload,
+        byte[] aad)
+    {
+        var rsa = WirePayloadCipher.ImportTransportKey(transportKey);
+        if (rsa.IsFailure)
+            return rsa.Error;
+
+        using var key = rsa.Value;
+        var plaintextBytes = JsonSerializer.SerializeToUtf8Bytes(payload, JsonOptions);
+        try
+        {
+            return WirePayloadCipher.EncryptBytes(key, plaintextBytes, aad, transportKey.KeyId);
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(plaintextBytes);
+        }
+    }
 
     private async Task<Result<T>> SendAuthenticatedJsonAsync<T>(
         ResolvedConnectionConfig config,
@@ -125,14 +198,15 @@ public sealed class DotVaultApiClient(HttpClient httpClient, OAuthTokenClient to
         HttpMethod method,
         string relativePath,
         string accessToken,
-        object? body)
+        object? body,
+        string mediaType = "application/json")
     {
         var request = new HttpRequestMessage(method, CombineUrl(config.EndpointUrl, relativePath));
         request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", accessToken);
         request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
 
         if (body is not null)
-            request.Content = new StringContent(JsonSerializer.Serialize(body, JsonOptions), Encoding.UTF8, "application/json");
+            request.Content = new StringContent(JsonSerializer.Serialize(body, JsonOptions), Encoding.UTF8, mediaType);
 
         return request;
     }

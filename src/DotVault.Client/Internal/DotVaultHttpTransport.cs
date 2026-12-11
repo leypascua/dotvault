@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Http;
 using System.Net.Http.Headers;
+using System.Security.Cryptography;
 using System.Text.Json;
 using DotVault.Client.Auth;
 
@@ -33,6 +34,31 @@ internal sealed class DotVaultHttpTransport
         _delay = delay ?? Task.Delay;
     }
 
+    public async Task<T> GetEncryptedAuthorizedJsonAsync<T>(
+        string requestUri,
+        byte[] aad,
+        TokenManager tokenManager,
+        bool requireWireEncryption,
+        string operationDescription,
+        CancellationToken ct)
+    {
+        using var ephemeralKey = WirePayloadCipher.CreateEphemeralRsa();
+        var publicKeyHeader = WirePayloadCipher.EncodePublicJwkHeader(ephemeralKey);
+        var token = await tokenManager.GetAccessTokenAsync(ct).ConfigureAwait(false);
+        using var firstResponse = await SendWithRetryAsync(
+            () => BuildAuthorizedGet(requestUri, token, publicKeyHeader), operationDescription, ct).ConfigureAwait(false);
+
+        if (firstResponse.StatusCode == HttpStatusCode.Unauthorized && tokenManager.CanRefresh)
+        {
+            return await RetryEncryptedAfterTokenRefreshAsync<T>(
+                requestUri, publicKeyHeader, ephemeralKey, aad, tokenManager, token,
+                requireWireEncryption, operationDescription, ct).ConfigureAwait(false);
+        }
+
+        return await ParsePossiblyEncryptedJsonOrThrowAsync<T>(
+            firstResponse, ephemeralKey, aad, requireWireEncryption, operationDescription, ct).ConfigureAwait(false);
+    }
+
     public async Task<T> GetAuthorizedJsonAsync<T>(
         string requestUri,
         TokenManager tokenManager,
@@ -63,6 +89,25 @@ internal sealed class DotVaultHttpTransport
             throw BuildOAuthErrorException(response.StatusCode, body, operationDescription);
 
         return body;
+    }
+
+    private async Task<T> RetryEncryptedAfterTokenRefreshAsync<T>(
+        string requestUri,
+        string publicKeyHeader,
+        RSA ephemeralKey,
+        byte[] aad,
+        TokenManager tokenManager,
+        string rejectedToken,
+        bool requireWireEncryption,
+        string operationDescription,
+        CancellationToken ct)
+    {
+        var refreshedToken = await tokenManager.RefreshAfterUnauthorizedAsync(rejectedToken, ct).ConfigureAwait(false);
+        using var retryResponse = await SendWithRetryAsync(
+            () => BuildAuthorizedGet(requestUri, refreshedToken, publicKeyHeader), operationDescription, ct).ConfigureAwait(false);
+
+        return await ParsePossiblyEncryptedJsonOrThrowAsync<T>(
+            retryResponse, ephemeralKey, aad, requireWireEncryption, operationDescription, ct).ConfigureAwait(false);
     }
 
     private async Task<T> RetryAfterTokenRefreshAsync<T>(
@@ -167,6 +212,58 @@ internal sealed class DotVaultHttpTransport
         _ => false
     };
 
+    private static async Task<T> ParsePossiblyEncryptedJsonOrThrowAsync<T>(
+        HttpResponseMessage response,
+        RSA ephemeralKey,
+        byte[] aad,
+        bool requireWireEncryption,
+        string operationDescription,
+        CancellationToken ct)
+    {
+        var body = await ReadContentAsync(response.Content, ct).ConfigureAwait(false);
+        if (!response.IsSuccessStatusCode)
+            throw BuildProblemException(response.StatusCode, body, operationDescription);
+
+        var mediaType = response.Content.Headers.ContentType?.MediaType;
+        if (string.Equals(mediaType, WireTransportConstants.EncryptedMediaType, StringComparison.OrdinalIgnoreCase))
+            return DecryptAndDeserializeEnvelope<T>(body, ephemeralKey, aad, response.StatusCode, operationDescription);
+
+        if (requireWireEncryption)
+            throw new DotVaultException(
+                $"{operationDescription} returned an unencrypted response, but encrypted wire transport is required.",
+                "TransportEncryptionRequired", response.StatusCode);
+
+        return DeserializeJsonPayload<T>(body, response.StatusCode, operationDescription);
+    }
+
+    private static T DecryptAndDeserializeEnvelope<T>(
+        string body,
+        RSA ephemeralKey,
+        byte[] aad,
+        HttpStatusCode statusCode,
+        string operationDescription)
+    {
+        var envelope = DeserializeJsonPayload<EncryptedWireEnvelopeDto>(body, statusCode, operationDescription);
+        var decrypted = WirePayloadCipher.DecryptBytes(ephemeralKey, envelope, aad);
+        if (decrypted.IsFailure)
+            throw new DotVaultException($"{operationDescription} failed: {decrypted.Error.Message}", decrypted.Error.Code, statusCode);
+
+        var plaintextBytes = decrypted.Value;
+        try
+        {
+            var dto = JsonSerializer.Deserialize<T>(plaintextBytes, DotVaultJson.Options);
+            return dto ?? throw new DotVaultException($"{operationDescription} returned an empty decrypted payload.", "InvalidResponse", statusCode);
+        }
+        catch (JsonException ex)
+        {
+            throw new DotVaultException($"{operationDescription} returned invalid decrypted JSON.", "InvalidResponse", statusCode, innerException: ex);
+        }
+        finally
+        {
+            WirePayloadCipher.ZeroMemory(plaintextBytes);
+        }
+    }
+
     private static async Task<T> ParseJsonOrThrowAsync<T>(
         HttpResponseMessage response,
         string operationDescription,
@@ -176,14 +273,19 @@ internal sealed class DotVaultHttpTransport
         if (!response.IsSuccessStatusCode)
             throw BuildProblemException(response.StatusCode, body, operationDescription);
 
+        return DeserializeJsonPayload<T>(body, response.StatusCode, operationDescription);
+    }
+
+    private static T DeserializeJsonPayload<T>(string body, HttpStatusCode statusCode, string operationDescription)
+    {
         try
         {
             var dto = JsonSerializer.Deserialize<T>(body, DotVaultJson.Options);
-            return dto ?? throw new DotVaultException($"{operationDescription} returned an empty response payload.", "InvalidResponse", response.StatusCode);
+            return dto ?? throw new DotVaultException($"{operationDescription} returned an empty response payload.", "InvalidResponse", statusCode);
         }
         catch (JsonException ex)
         {
-            throw new DotVaultException($"{operationDescription} returned invalid JSON.", "InvalidResponse", response.StatusCode, innerException: ex);
+            throw new DotVaultException($"{operationDescription} returned invalid JSON.", "InvalidResponse", statusCode, innerException: ex);
         }
     }
 
@@ -222,9 +324,15 @@ internal sealed class DotVaultHttpTransport
         }
     }
 
-    private static HttpRequestMessage BuildAuthorizedGet(string requestUri, string accessToken)
+    private static HttpRequestMessage BuildAuthorizedGet(string requestUri, string accessToken, string? clientTransportKeyHeader = null)
     {
         var request = new HttpRequestMessage(HttpMethod.Get, requestUri);
+        if (!string.IsNullOrWhiteSpace(clientTransportKeyHeader))
+        {
+            request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue(WireTransportConstants.EncryptedMediaType));
+            request.Headers.TryAddWithoutValidation(WireTransportConstants.ClientTransportKeyHeader, clientTransportKeyHeader);
+        }
+
         request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
         request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", accessToken);
         return request;

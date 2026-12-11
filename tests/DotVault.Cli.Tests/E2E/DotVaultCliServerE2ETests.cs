@@ -161,6 +161,12 @@ public sealed class DotVaultCliServerE2ETests : IAsyncLifetime
         Assert.Contains("Pushed 2 secret(s)", realPush.StdOut, StringComparison.Ordinal);
         Assert.DoesNotContain(secretConnStr, realPush.StdOut, StringComparison.Ordinal);
         Assert.DoesNotContain(secretConnStr, realPush.StdErr, StringComparison.Ordinal);
+        Assert.NotEmpty(routerHandler.CapturedBulkPushes);
+        Assert.All(routerHandler.CapturedBulkPushes, p =>
+        {
+            Assert.Equal("application/vnd.dotvault.encrypted+json", p.MediaType);
+            Assert.DoesNotContain(secretConnStr, p.RawBody, StringComparison.Ordinal);
+        });
 
         // Verify decrypted value directly from the staging server API
         using (var verifyClient = _stagingServer.CreateAuthenticatedAdminClient())
@@ -417,6 +423,8 @@ public sealed class DotVaultCliServerE2ETests : IAsyncLifetime
 
     private sealed class MultiServerBridgeHandler(IReadOnlyList<LiveServerInstance> instances) : HttpMessageHandler
     {
+        public List<(string? MediaType, string RawBody)> CapturedBulkPushes { get; } = [];
+
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
             var uri = request.RequestUri!;
@@ -428,6 +436,12 @@ public sealed class DotVaultCliServerE2ETests : IAsyncLifetime
 
             if (string.Equals(uri.AbsoluteUri, instance.TokenUrl, StringComparison.OrdinalIgnoreCase))
                 return await instance.HandleTokenRequestAsync(request, cancellationToken);
+
+            if (uri.AbsolutePath.EndsWith("/secrets/bulk", StringComparison.OrdinalIgnoreCase) && request.Content is not null)
+            {
+                var rawBody = await request.Content.ReadAsStringAsync(cancellationToken);
+                CapturedBulkPushes.Add((request.Content.Headers.ContentType?.MediaType, rawBody));
+            }
 
             return await instance.ForwardToServerAsync(request, cancellationToken);
         }

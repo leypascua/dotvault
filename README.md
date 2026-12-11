@@ -72,6 +72,16 @@ $bytes = [byte[]]::new(32)
 [Convert]::ToBase64String($bytes)
 ```
 
+## Wire Payload Encryption (In-Transit Defense-in-Depth)
+
+In addition to HTTPS/TLS, `DotVault.Server`, `DotVault.Client`, and `DotVault.Cli` encrypt secret read responses and secret write payloads at the application layer (`application/vnd.dotvault.encrypted+json`, `RSA-OAEP-256+A256CBC-HS256`) with zero client/CLI key management:
+
+- **Reads (`DotVault.Client`):** Automatically generates an ephemeral 2048-bit RSA keypair per request, sends its public JWK in `X-DotVault-Transport-Key`, decrypts the encrypted response in memory, and fails closed on plaintext responses by default (call `.AllowPlaintextTransport()` on `DotVaultClientSettingsBuilder` only if targeting an older server).
+- **Writes (`DotVault.Cli`):** Automatically fetches `GET /api/v1/transport-key` from the server's in-memory auto-rotating `ServerTransportKeyRing` (`24h` rotation, `15m` grace) and encrypts `secrets push` request bodies (with automatic single refresh-and-retry on `409 UnknownTransportKey`).
+- **Server configuration:**
+  - `DOTVAULT_TRANSPORT_ENCRYPTION_MODE` (`Optional` default | `Required`): In `Optional` mode, encrypted reads/writes are served whenever requested (automatic for `DotVault.Client` and `DotVault.Cli`) while preserving plaintext fallback for raw HTTP callers; set `Required` to reject unencrypted secret reads/writes with `400 TransportEncryptionRequired`.
+  - `DOTVAULT_TRANSPORT_KEY_ROTATION_HOURS` (default `24`) and `DOTVAULT_TRANSPORT_KEY_GRACE_MINUTES` (default `15`).
+
 ## OAuth / OIDC Setup
 
 All `/api/v1/*` endpoints require a signed **JWT** Bearer access token (`Authorization: Bearer <token>`). `DotVault.Server` validates tokens locally via OIDC discovery and JWKS (`MapInboundClaims = false`, so standard short JWT claim names are preserved); opaque access tokens are rejected.

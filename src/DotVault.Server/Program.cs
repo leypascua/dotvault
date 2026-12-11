@@ -4,6 +4,7 @@ using DotVault.Server.Auth;
 using DotVault.Server.Caching;
 using DotVault.Server.Cli;
 using DotVault.Server.Configuration;
+using DotVault.Server.Crypto;
 using DotVault.Server.Data.Persistence;
 using DotVault.Server.Features.AdminClients;
 using DotVault.Server.Features.Clients;
@@ -56,6 +57,7 @@ static WebApplication BuildNormalApp(WebApplicationBuilder builder, string confi
         .AddDotVaultAuth()
         .AddMemoryCache()
         .AddSingleton<SecretMemoryCache>()
+        .AddSingleton<ServerTransportKeyRing>()
         .AddProblemDetails();
 
     var app = builder.Build();
