@@ -436,10 +436,23 @@ public sealed class DotVaultCliServerE2ETests : IAsyncLifetime
             e.Name == "DV_ACME_ORDERSAPI_PRODUCTION_CONF" &&
             string.Equals(e.Value, Path.GetFullPath(sourcePath), StringComparison.OrdinalIgnoreCase));
 
-        // MasterKey mode + --dry-run writes nothing
-        var keyBase64 = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32));
+        // Generate 256-bit master key via `dotvault env keygen` (never echoed to stdout/stderr, refuses overwrite without --force)
         var keyFile = Path.Combine(_tempDir, "conf-master.key");
-        File.WriteAllText(keyFile, keyBase64);
+        var keygen = await RunCliAsync(cliConfigDir, httpClient, envVars, recordedHostEnv,
+            "env", "keygen", "--output", keyFile);
+        Assert.Equal(0, keygen.ExitCode);
+        Assert.True(File.Exists(keyFile));
+        var keyBase64 = File.ReadAllText(keyFile).Trim();
+        Assert.Equal(32, Convert.FromBase64String(keyBase64).Length);
+        Assert.DoesNotContain(keyBase64, keygen.StdOut, StringComparison.Ordinal);
+        Assert.DoesNotContain(keyBase64, keygen.StdErr, StringComparison.Ordinal);
+
+        var keygenExists = await RunCliAsync(cliConfigDir, httpClient, envVars, recordedHostEnv,
+            "env", "keygen", "--output", keyFile);
+        Assert.Equal(1, keygenExists.ExitCode);
+        Assert.Contains("FileAlreadyExists", keygenExists.StdErr, StringComparison.Ordinal);
+
+        // MasterKey mode + --dry-run writes nothing
         var mkDestDir = Path.Combine(_tempDir, "mk-conf");
 
         var dryRun = await RunCliAsync(cliConfigDir, httpClient, envVars, recordedHostEnv,

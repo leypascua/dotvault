@@ -233,4 +233,26 @@ public sealed class ParsingAndEnvMapperTests : IDisposable
         Assert.True(invalidLen.IsFailure);
         Assert.Equal("InvalidConfMasterKey", invalidLen.Error.Code);
     }
+
+    [Fact]
+    public void EnvFileProtector_GenerateMasterKeyFile_CreatesValid256BitKeyAndRespectsForce()
+    {
+        var keyFile = Path.Combine(_tempDir, "keys", "client-master.key");
+        var created = EnvFileProtector.GenerateMasterKeyFile(keyFile, force: false);
+        Assert.True(created.IsSuccess);
+        Assert.True(File.Exists(keyFile));
+
+        var firstKey = File.ReadAllText(keyFile).Trim();
+        Assert.Equal(32, Convert.FromBase64String(firstKey).Length);
+
+        var conflict = EnvFileProtector.GenerateMasterKeyFile(keyFile, force: false);
+        Assert.True(conflict.IsFailure);
+        Assert.Equal("FileAlreadyExists", conflict.Error.Code);
+
+        var overwritten = EnvFileProtector.GenerateMasterKeyFile(keyFile, force: true);
+        Assert.True(overwritten.IsSuccess);
+        var secondKey = File.ReadAllText(keyFile).Trim();
+        Assert.Equal(32, Convert.FromBase64String(secondKey).Length);
+        Assert.NotEqual(firstKey, secondKey);
+    }
 }

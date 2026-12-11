@@ -8,7 +8,7 @@
 - `src/DotVault.Server` (`net10.0`) — Minimal API host, EF Core (SQLite/SQL Server), envelope crypto, DPAPI KEK store, OAuth/IP auth, onboarding host, and environment init/migration CLI (`prepare`, `install`, `database migrate`).
 - `src/DotVault.UI.OnBoarding` (Vite + TS + Bulma CDN) — First-run SPA compiled into `src/DotVault.Server/wwwroot/onboarding` on Release builds.
 - `src/DotVault.Client` (`net472;net8.0`) — Dependency-leaf runtime read SDK + `.NET Framework` / `.NET 8+` config providers.
-- `src/DotVault.Cli` (`net10.0`, output binary `dotvault.[exe|dll]`) — Standalone operator CLI (`profile`, `context`, `clients`, `secrets push`, `env prep`, `env apply`) reusing `DotVault.Cli.Core` with multi-server profile switching and Windows DPAPI `CurrentUser` secret storage.
+- `src/DotVault.Cli` (`net10.0`, output binary `dotvault.[exe|dll]`) — Standalone operator CLI (`profile`, `context`, `clients`, `secrets push`, `env prep`, `env keygen`, `env apply`) reusing `DotVault.Cli.Core` with multi-server profile switching and Windows DPAPI `CurrentUser` secret storage.
 - `tests/DotVault.Server.Tests`, `tests/DotVault.Client.Tests` & `tests/DotVault.Cli.Tests` — Unit + `WebApplicationFactory<Program>` E2E suites.
 
 ## Build & test

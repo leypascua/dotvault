@@ -102,6 +102,80 @@ public static class EnvFileProtector
         }
     }
 
+    public static Result<string> GenerateMasterKeyFile(string outputPath, bool force)
+    {
+        if (string.IsNullOrWhiteSpace(outputPath))
+            return CliError.Validation("InvalidOutputPath", "Output path is required.");
+
+        var fullPath = Path.GetFullPath(outputPath.Trim());
+        if (!force && File.Exists(fullPath))
+            return CliError.Io("FileAlreadyExists", $"Master key file already exists: '{fullPath}'. Pass --force to overwrite.");
+
+        var rawKey = RandomNumberGenerator.GetBytes(MasterKeySizeBytes);
+        byte[]? encodedBytes = null;
+        try
+        {
+            encodedBytes = Utf8NoBom.GetBytes(Convert.ToBase64String(rawKey) + Environment.NewLine);
+            WriteKeyFile(fullPath, encodedBytes);
+            return fullPath;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return CliError.Io("MasterKeyWriteFailed", $"Failed to write master key file '{fullPath}': {ex.Message}");
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(rawKey);
+            if (encodedBytes is not null)
+                CryptographicOperations.ZeroMemory(encodedBytes);
+        }
+    }
+
+    private static void WriteKeyFile(string fullPath, byte[] bytes)
+    {
+        var fullDir = Path.GetDirectoryName(fullPath)
+            ?? throw new InvalidOperationException($"Cannot determine directory for '{fullPath}'.");
+        Directory.CreateDirectory(fullDir);
+        var tempPath = Path.Combine(fullDir, $".{Path.GetFileName(fullPath)}.{Guid.NewGuid():N}.tmp");
+        try
+        {
+            WriteKeyTempFile(tempPath, bytes);
+            File.Move(tempPath, fullPath, overwrite: true);
+        }
+        catch
+        {
+            RestrictedFileStore.TryDeleteFile(tempPath);
+            throw;
+        }
+    }
+
+    private static void WriteKeyTempFile(string tempPath, byte[] bytes)
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            // Preserve destination folder NTFS ACLs so IIS AppPool identities granted folder read access can read the key file.
+            File.WriteAllBytes(tempPath, bytes);
+            return;
+        }
+
+        WriteUnixOwnerOnlyBytes(tempPath, bytes);
+    }
+
+    [UnsupportedOSPlatform("windows")]
+    private static void WriteUnixOwnerOnlyBytes(string tempPath, byte[] bytes)
+    {
+        var options = new FileStreamOptions
+        {
+            Mode = FileMode.CreateNew,
+            Access = FileAccess.Write,
+            Share = FileShare.None,
+            UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite
+        };
+        using var stream = File.Open(tempPath, options);
+        stream.Write(bytes, 0, bytes.Length);
+        stream.Flush(flushToDisk: true);
+    }
+
     private static void WritePreservingDirectoryAcls(string fullDir, string targetPath, string content)
     {
         // Inherit destination directory NTFS ACLs so IIS AppPool identities granted read access on the folder can read .envx (ADR-013).

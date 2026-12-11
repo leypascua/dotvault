@@ -245,10 +245,11 @@ dotvault context show Acme.OrdersApi --profile staging
 dotvault secrets push .\secrets.json --env Staging --dry-run
 dotvault secrets push .\secrets.json --env Staging --profile staging
 
-# 4. Prepare a .env template and export DV_{CTX}_{ENV}_CONF for DotVault.Client apps
+# 4. Prepare a .env template, optionally generate a 256-bit master key file, and export DV_{CTX}_{ENV}_CONF for DotVault.Client apps
 #    (uses Windows DPAPI LocalMachine by default with --encrypt-output, or --kms masterkey cross-platform)
 dotvault env prep --context Acme.OrdersApi --env Staging --output .\orders-staging.env --profile staging
 dotvault env apply --context Acme.OrdersApi --env Staging --source .\orders-staging.env --encrypt-output C:\ProgramData\DotVault\OrdersApi-Stage --scope Machine --delete-source
+dotvault env keygen --output /run/secrets/dotvault_master_key
 dotvault env apply --context Acme.OrdersApi --env Production --source .\orders-prod.env --encrypt-output /etc/dotvault/conf --kms masterkey --master-key-file /run/secrets/dotvault_master_key --export sh --delete-source
 dotvault env apply --context Acme.OrdersApi --env Development --source .\orders-dev.env --scope User
 ```
