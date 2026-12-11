@@ -80,7 +80,7 @@ public sealed class OnboardingE2ETests : IDisposable
             Assert.Equal(Path.GetFullPath(_tempDir), status.ConfigurationDirectory);
             Assert.True(Path.IsPathFullyQualified(status.ConfigurationDirectory));
             Assert.Equal("File", status.TokenSource);
-            Assert.Equal($"Data Source={Path.Combine(Directory.GetCurrentDirectory(), "dotvault.db")}", status.Defaults.DefaultSqliteConnectionString);
+            Assert.Equal($"Data Source={Path.Combine(status.ConfigurationDirectory, "dotvault.db")}", status.Defaults.DefaultSqliteConnectionString);
             Assert.NotNull(status.TokenFilePath);
             Assert.True(File.Exists(status.TokenFilePath));
 

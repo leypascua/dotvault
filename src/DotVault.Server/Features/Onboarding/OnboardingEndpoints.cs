@@ -168,7 +168,7 @@ public static class OnboardingHostSetup
             bootstrapContext.ConfigurationDirectory, bootstrapContext.EnvironmentName);
         var defaultProvider = preparation?.DatabaseProvider ?? "Sqlite";
         string[] allowedProviders = [defaultProvider];
-        var defaultSqliteConn = $"Data Source={Path.Combine(Directory.GetCurrentDirectory(), "dotvault.db")}";
+        var defaultSqliteConn = $"Data Source={Path.Combine(bootstrapContext.ConfigurationDirectory, "dotvault.db")}";
         var defaults = new OnboardingDefaultsDto(
             defaultProvider, defaultSqliteConn, "dotvault-server", "roles", "dotvault.Admin", "", true, 15, 90);
         var response = new OnboardingStatusResponse(

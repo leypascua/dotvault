@@ -10,4 +10,11 @@ if [ -n "${DOTVAULT_SERVER_EXTRA_CA_CERT:-}" ]; then
     export SSL_CERT_FILE=/tmp/dotvault-ca-bundle.crt
 fi
 
+if [ -z "${DOTVAULT_SERVER_KMS_MASTER_KEY:-}" ] \
+    && [ -z "${DOTVAULT_SERVER_KMS_MASTER_KEY_FILE:-}" ] \
+    && [ -n "${DOTVAULT_SERVER_KMS_PATH:-}" ] \
+    && [ -r "${DOTVAULT_SERVER_KMS_PATH}/master.key" ]; then
+    export DOTVAULT_SERVER_KMS_MASTER_KEY_FILE="${DOTVAULT_SERVER_KMS_PATH}/master.key"
+fi
+
 exec dotnet /app/DotVault.Server.dll "$@"

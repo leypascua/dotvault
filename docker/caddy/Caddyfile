@@ -1,11 +1,4 @@
 {$DOTVAULT_SERVER_HOST:dotvault.dev.example} {
 	tls internal
-
-	handle /auth/* {
-		reverse_proxy oidc:8080
-	}
-
-	handle {
-		reverse_proxy dotvault-server:8080
-	}
+	reverse_proxy dotvault-server:8080
 }

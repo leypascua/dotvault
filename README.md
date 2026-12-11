@@ -156,24 +156,18 @@ Runtime `ContextClient` (or IP-restricted `AdminClient`) M2M token:
 
 ## Docker Compose Local Development
 
-Run a self-contained HTTPS dev stack (SQL Server 2022 + EF Core schema migration + pre-seeded `mock-oauth2-server` at `/auth/` + Caddy 2 internal CA + non-root `DotVault.Server` in Normal Mode) with all persistent runtime data isolated under gitignored `./var/`:
+Run a self-contained HTTPS stack (Caddy 2 internal CA + non-root `DotVault.Server` with SQLite + Built-in Bearer Tokens) that starts in **First-Run Onboarding Mode** on a fresh run so you can test the complete E2E lifecycle (onboarding -> 1st use -> secret & token rotation) with all persistent runtime state isolated under gitignored `./var/`:
 
-1. **Create `.env` from `.env.example`** and set a strong `MSSQL_SA_PASSWORD` and a generated `DOTVAULT_SERVER_KMS_MASTER_KEY`:
-   ```bash
-   cp .env.example .env
-   # Edit .env and set MSSQL_SA_PASSWORD and DOTVAULT_SERVER_KMS_MASTER_KEY (openssl rand -base64 32)
-   ```
-2. **Add the dev hostname to your hosts file** (`/etc/hosts` on Linux/WSL2, and `C:\Windows\System32\drivers\etc\hosts` if testing from Windows):
+1. **Add the dev hostname to your hosts file** (`/etc/hosts` on Linux/WSL2, and `C:\Windows\System32\drivers\etc\hosts` if testing from Windows):
    ```text
    127.0.0.1 dotvault.dev.example
    ```
-3. **Build and start the stack:**
+2. **Build and start the stack** (no `.env` file required; copy `.env.example` to `.env` only if you want to override host, ports, setup token, or supply your own `DOTVAULT_SERVER_KMS_MASTER_KEY`):
    ```bash
-   docker compose build
-   docker compose up -d
+   docker compose up -d --build
    ```
-   Startup runs automatically in order: `var-init` -> `sqlserver` -> `sqlserver-db-init` -> `dotvault-init` (`database migrate`) + `oidc` + `caddy` -> `dotvault-server`.
-4. **Trust Caddy's generated local Root CA** (exported with read-only public permissions to `./var/caddy/data/root.crt`; private key remains protected in `./var/caddy/data/caddy/`):
+   Startup runs in order: `var-init` (creates `./var/dotvault/{config,keys,data}` and auto-generates `./var/dotvault/keys/master.key` with mode `0600` if neither `DOTVAULT_SERVER_KMS_MASTER_KEY` nor `DOTVAULT_SERVER_KMS_MASTER_KEY_FILE` is set) -> `caddy` (`tls internal`, exports public `./var/caddy/data/root.crt`) -> `dotvault-server` (boots in **Onboarding Mode** when `./var/dotvault/config/.env.{Environment}` is absent).
+3. **Trust Caddy's generated local Root CA** (exported with read-only public permissions to `./var/caddy/data/root.crt`; private key remains protected in `./var/caddy/data/caddy/`):
    ```bash
    # Ubuntu / Debian / WSL2 Linux
    sudo cp ./var/caddy/data/root.crt /usr/local/share/ca-certificates/dotvault-caddy-local.crt
@@ -183,21 +177,31 @@ Run a self-contained HTTPS dev stack (SQL Server 2022 + EF Core schema migration
    # Windows (Elevated PowerShell)
    certutil -addstore -f "ROOT" .\var\caddy\data\root.crt
    ```
-5. **Verify and connect with `dotvault` CLI:**
+4. **Complete First-Run Onboarding:**
+   - Read the one-time setup token (unless you set `DOTVAULT_SERVER_ONBOARDING_TOKEN`):
+     ```bash
+     docker compose exec dotvault-server cat /var/dotvault/config/.onboarding-token
+     ```
+   - Open `https://dotvault.dev.example/` (redirects to `/onboarding/`):
+     - **Step 1:** Paste the setup token.
+     - **Step 2 (Database):** Keep `Sqlite` with the pre-filled persistent path `Data Source=/var/dotvault/config/dotvault.db` and click **Test Connection & Verify Schema**.
+     - **Step 3 (Authentication Mode):** Choose **Built-in Bearer Tokens** (optionally set a custom `AuthRequestHeader` or adjust token/KEK lifetimes for rotation testing).
+     - **Step 4 (First Admin Client):** Enter an admin client ID (e.g., `dotvault-admin`); `AllowedIpRanges` is pre-filled from Caddy's forwarded caller IP.
+     - **Step 5 (First Context & Clients):** Optionally create an initial context and runtime client, or skip and create them via CLI.
+     - **Step 6 (Review & Initialize):** Click **Initialize DotVault**, copy your one-time Admin Bearer Token (and the ready-to-run `dotvault profile set` command). The container exits cleanly and Docker (`restart: unless-stopped`) automatically cold-starts `dotvault-server` into **Normal Mode** (`/health` turns `Healthy`).
+5. **Test 1st use & secret/token rotation with `dotvault` CLI:**
    ```bash
    curl https://dotvault.dev.example/health
-   curl https://dotvault.dev.example/auth/.well-known/openid-configuration
 
-   dotvault profile set dev \
-     --endpoint https://dotvault.dev.example \
-     --token-url https://dotvault.dev.example/auth/token \
-     --client-id dotvault-admin --client-secret dev-secret --default
+   # Paste the `dotvault profile set ...` command from Onboarding Step 6, then verify:
    dotvault profile test
+   dotvault context init Acme.Demo --description "Demo app"
+   dotvault clients add --context Acme.Demo --client demo-app --ip "<your-forwarded-ip>/32" --output-env ./demo-app.env
+   dotvault secrets push ./secrets.json.example --env Development
+   dotvault env apply --context Acme.Demo --env Development --source ./demo-app.env --scope User
+   dotvault env rotate-token --context Acme.Demo --env Development --grace-minutes 60
    ```
-   - `client_id=dotvault-admin` (or scope `dotvault.admin`) receives `roles: ["dotvault.Admin"]` for immediate Admin CLI access.
-   - Any other `client_id` using `client_credentials` receives a non-admin token (`azp: <client_id>`) so you can register it with `dotvault clients add` and test `ContextClient` + IP allowlist rules.
-   - **Dev-only warning:** `mock-oauth2-server` accepts any non-empty `client_secret` by design and must never be used in production.
-   - To wipe all local runtime data cleanly: `docker compose down && rm -rf ./var`.
+   - To wipe all local runtime data and re-run onboarding cleanly from scratch: `docker compose down && rm -rf ./var`.
 
 ## First-Run Onboarding, IIS Pre-Onboarding CLI & Sub-Path Hosting
 
