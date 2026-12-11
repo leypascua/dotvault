@@ -1,5 +1,7 @@
 #if NETFRAMEWORK
 using System.Collections.Concurrent;
+using System.Security.Cryptography;
+using System.Text;
 using DotVault.Client.Internal;
 
 namespace DotVault.Client.Legacy;
@@ -20,7 +22,7 @@ internal static class SharedClientRegistry
             ? resolved.EndpointUrl
             : endpointUrlOverride!.Trim();
 
-        var poolKey = BuildPoolKey(effectiveEndpoint, resolved);
+        var poolKey = BuildPoolKey(context, effectiveEndpoint, resolved);
         return Clients.GetOrAdd(poolKey, _ => CreateClient(context, explicitEnvironment, endpointUrlOverride, reader));
     }
 
@@ -31,8 +33,36 @@ internal static class SharedClientRegistry
         Clients.Clear();
     }
 
-    private static string BuildPoolKey(string? endpointUrl, ResolvedEnvironmentConfig resolved) =>
-        $"{resolved.EffectiveEnvironment}|{resolved.RemoteEnvironment}|{resolved.LocalSecretsFilePath ?? string.Empty}|{endpointUrl ?? string.Empty}|{resolved.TokenUrl ?? string.Empty}|{resolved.ClientId ?? string.Empty}|{resolved.Scope ?? string.Empty}";
+    private static string BuildPoolKey(string context, string? endpointUrl, ResolvedEnvironmentConfig resolved) =>
+        string.Join("|",
+            context.Trim().ToUpperInvariant(),
+            resolved.EffectiveEnvironment,
+            resolved.RemoteEnvironment,
+            resolved.LocalSecretsFilePath ?? string.Empty,
+            endpointUrl ?? string.Empty,
+            resolved.TokenUrl ?? string.Empty,
+            resolved.ClientId ?? string.Empty,
+            resolved.Scope ?? string.Empty,
+            resolved.AuthHeaderName ?? string.Empty,
+            resolved.AuthBearerTokenConfPath ?? string.Empty,
+            ComputeTokenFingerprint(resolved.AuthBearerToken));
+
+    private static string ComputeTokenFingerprint(string? bearerToken)
+    {
+        if (string.IsNullOrWhiteSpace(bearerToken))
+            return string.Empty;
+
+        var bytes = Encoding.UTF8.GetBytes(bearerToken);
+        try
+        {
+            using var sha = SHA256.Create();
+            return Convert.ToBase64String(sha.ComputeHash(bytes));
+        }
+        finally
+        {
+            WirePayloadCipher.ZeroMemory(bytes);
+        }
+    }
 
     private static DotVaultClient CreateClient(
         string context,

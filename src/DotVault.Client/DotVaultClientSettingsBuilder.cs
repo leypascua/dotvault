@@ -190,7 +190,7 @@ public sealed class DotVaultClientSettingsBuilder
                 return null;
 
             throw new DotVaultException(
-                "DotVault HostUri is required. Configure WithHostUri(...) or DV_*_ENDPOINT_URL.",
+                "DotVault HostUri is required. Configure WithHostUri(...), DV_*_ENDPOINT_URL, or DV_*_CONF.",
                 "MissingHostUri");
         }
 

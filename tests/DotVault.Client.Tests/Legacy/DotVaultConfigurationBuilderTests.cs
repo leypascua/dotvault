@@ -388,6 +388,37 @@ public sealed class DotVaultConfigurationBuilderTests : IDisposable
     }
 
     [Fact]
+    public void SharedClientRegistry_IsolatesPooledClientsAcrossContextsAndBearerAuth()
+    {
+        var envVars = new Dictionary<string, string?>(StringComparer.Ordinal)
+        {
+            ["DV_DEVELOPMENT_ENDPOINT_URL"] = "https://shared.vault.local",
+            ["DV_APP_A_DEVELOPMENT_AUTH_BEARER_TOKEN"] = "token-a",
+            ["DV_APP_B_DEVELOPMENT_AUTH_BEARER_TOKEN"] = "token-b",
+            ["DV_APP_A_DEVELOPMENT_AUTH_HEADER"] = "X-Vault-Auth"
+        };
+        string? Lookup(string k) => envVars.TryGetValue(k, out var v) ? v : null;
+
+        try
+        {
+            var appAFirst = SharedClientRegistry.GetOrCreate("App.A", "Development", null, Lookup);
+            var appASecond = SharedClientRegistry.GetOrCreate("App.A", "Development", null, Lookup);
+            var appB = SharedClientRegistry.GetOrCreate("App.B", "Development", null, Lookup);
+
+            envVars["DV_APP_A_DEVELOPMENT_AUTH_HEADER"] = "X-Other-Auth";
+            var appAOtherHeader = SharedClientRegistry.GetOrCreate("App.A", "Development", null, Lookup);
+
+            Assert.Same(appAFirst, appASecond);
+            Assert.NotSame(appAFirst, appB);
+            Assert.NotSame(appAFirst, appAOtherHeader);
+        }
+        finally
+        {
+            SharedClientRegistry.ClearForTesting();
+        }
+    }
+
+    [Fact]
     public void LoadsConfigurationFromDpapiEncryptedConfFile()
     {
         var contextName = "ConfDpapi" + Guid.NewGuid().ToString("N").Substring(0, 8);
