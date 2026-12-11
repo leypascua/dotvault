@@ -18,7 +18,9 @@ public sealed record ContextClientDto(
     string ClientId,
     string AllowedIpRanges,
     DateTimeOffset CreatedAtUtc,
-    DateTimeOffset UpdatedAtUtc);
+    DateTimeOffset UpdatedAtUtc,
+    DateTimeOffset? TokenExpiresAtUtc = null,
+    string? BearerToken = null);
 
 public sealed record ContextDetailDto(
     Guid Id,
@@ -28,7 +30,38 @@ public sealed record ContextDetailDto(
     DateTimeOffset UpdatedAtUtc,
     IReadOnlyList<ContextClientDto> Clients);
 
-public sealed record UpsertClientRequestDto(string ClientId, string AllowedIpRanges);
+public sealed record UpsertClientRequestDto(
+    string ClientId,
+    string AllowedIpRanges,
+    int? TokenLifetimeDays = null);
+
+public sealed record RotateClientTokenRequestDto(
+    int? TokenLifetimeDays = null,
+    int? GraceMinutes = null);
+
+public sealed record RotatedBearerTokenResponseDto(
+    string ClientId,
+    string BearerToken,
+    DateTimeOffset TokenExpiresAtUtc,
+    DateTimeOffset? PreviousTokenExpiresAtUtc);
+
+public sealed record CreateAdminClientRequestDto(
+    string ClientId,
+    string AllowedIpRanges,
+    string? Description = null,
+    int? TokenLifetimeDays = null);
+
+public sealed record AdminClientDto(
+    Guid Id,
+    string ClientId,
+    string AllowedIpRanges,
+    string? Description,
+    DateTimeOffset CreatedAtUtc,
+    DateTimeOffset UpdatedAtUtc,
+    DateTimeOffset? TokenExpiresAtUtc = null,
+    string? BearerToken = null);
+
+public sealed record AdminClientListResponseDto(IReadOnlyList<AdminClientDto> Items);
 
 public sealed record ContextClientListResponseDto(IReadOnlyList<ContextClientDto> Items);
 

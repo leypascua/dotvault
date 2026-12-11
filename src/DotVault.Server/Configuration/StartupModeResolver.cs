@@ -10,12 +10,10 @@ public static class StartupModeResolver
 {
     public const string InitializedEnvVarName = ServerEnvVars.Initialized;
 
-    private static readonly string[] RequiredConfigurationKeys =
-    [
-        $"ConnectionStrings:{DotVaultServerOptionsValidator.DbConnectionStringName}",
-        $"{DotVaultServerOptions.SectionName}:Auth:OAuth:MetadataAddress",
-        $"{DotVaultServerOptions.SectionName}:Auth:OAuth:Issuer"
-    ];
+    private const string DbConnectionKey = $"ConnectionStrings:{DotVaultServerOptionsValidator.DbConnectionStringName}";
+    private const string AuthModeKey = $"{DotVaultServerOptions.SectionName}:Auth:Mode";
+    private const string OAuthMetadataKey = $"{DotVaultServerOptions.SectionName}:Auth:OAuth:MetadataAddress";
+    private const string OAuthIssuerKey = $"{DotVaultServerOptions.SectionName}:Auth:OAuth:Issuer";
 
     public static DotVaultStartupMode DetermineMode(
         string configDirectory,
@@ -49,13 +47,26 @@ public static class StartupModeResolver
         IReadOnlyDictionary<string, string> mergedEnv)
     {
         var snapshot = BuildSnapshot(configDirectory, fallbackDirectory, environmentName, processEnv);
-        foreach (var key in RequiredConfigurationKeys)
-        {
-            if (!IsKeyResolved(snapshot[key], mergedEnv))
-                return false;
-        }
+        if (!IsKeyResolved(snapshot[DbConnectionKey], mergedEnv))
+            return false;
 
-        return true;
+        var mode = ExpandOrDefault(snapshot[AuthModeKey], mergedEnv, AuthOptions.ModeOAuth);
+        if (string.Equals(mode, AuthOptions.ModeBearer, StringComparison.OrdinalIgnoreCase))
+            return true;
+
+        return IsKeyResolved(snapshot[OAuthMetadataKey], mergedEnv)
+            && IsKeyResolved(snapshot[OAuthIssuerKey], mergedEnv);
+    }
+
+    private static string ExpandOrDefault(string? rawValue, IReadOnlyDictionary<string, string> mergedEnv, string fallback)
+    {
+        if (string.IsNullOrWhiteSpace(rawValue))
+            return fallback;
+
+        var expanded = PlaceholderExpander.ExpandString(rawValue, mergedEnv);
+        return expanded.IsSuccess && !string.IsNullOrWhiteSpace(expanded.Value)
+            ? expanded.Value.Trim()
+            : fallback;
     }
 
     private static IConfigurationRoot BuildSnapshot(

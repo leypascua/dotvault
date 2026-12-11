@@ -71,7 +71,7 @@ public sealed class ProfileListCommand(CliProfileStore store, ConnectionConfigRe
                 kv.Value.EndpointUrl,
                 kv.Value.TokenUrl,
                 kv.Value.ClientId,
-                DescribeSecretStatus(kv.Value.ProtectedClientSecret),
+                DescribeSecretStatus(kv.Value.ProtectedBearerToken ?? kv.Value.ProtectedClientSecret),
                 kv.Value.Scopes,
                 kv.Value.Description,
                 kv.Value.UpdatedAtUtc))

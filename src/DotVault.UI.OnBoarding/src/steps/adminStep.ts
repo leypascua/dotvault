@@ -9,12 +9,15 @@ export function renderAdminStep(
   onBack: () => void,
   onNext: () => void
 ): void {
+  const isBearer = state.authMode === 'Bearer';
   root.append(
     el('h2', 'title is-4', '4. First Administrator Client'),
     el(
       'p',
       'mb-4',
-      'Register the initial OAuth Client ID authorized to administer DotVault across all contexts (in addition to JWTs carrying the configured Admin Role).'
+      isBearer
+        ? 'Register the initial Administrator Client ID and Allowed IP/CIDR ranges. DotVault will generate its one-time bearer token upon initialization.'
+        : 'Register the initial OAuth Client ID authorized to administer DotVault across all contexts (in addition to JWTs carrying the configured Admin Role).'
     )
   );
 
@@ -114,12 +117,19 @@ export function renderAdminStep(
   actions.append(backBtn, nextBtn);
 
   form.append(
-    createField('Administrator OAuth Client ID', clientIdInput, 'Matched against the configured Client ID claim (azp / client_id).'),
+    createField(
+      isBearer ? 'Administrator Client ID' : 'Administrator OAuth Client ID',
+      clientIdInput,
+      isBearer
+        ? 'Logical identifier for your initial administrator token (e.g. dotvault-admin-cli).'
+        : 'Matched against the configured Client ID claim (azp / client_id).'
+    ),
     createField('Allowed IP / CIDR Ranges', ipWrap, 'Required comma-separated IPs or CIDRs (fail-closed).'),
-    createField('Description (optional)', descInput),
-    credTester,
-    validationArea,
-    actions
+    createField('Description (optional)', descInput)
   );
+  if (!isBearer) {
+    form.appendChild(credTester);
+  }
+  form.append(validationArea, actions);
   root.appendChild(form);
 }

@@ -15,12 +15,15 @@ public static class OAuthSetup
     public const string AdminPolicyName = "DotVaultAdmin";
     public const string AuthenticatedPolicyName = "DotVaultAuthenticated";
 
-    public static IServiceCollection AddDotVaultAuth(this IServiceCollection services)
+    public static IServiceCollection AddDotVaultAuth(this IServiceCollection services, IConfiguration configuration)
     {
-        services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme).AddJwtBearer();
-        services.AddOptions<JwtBearerOptions>(JwtBearerDefaults.AuthenticationScheme)
-            .Configure<IOptions<DotVaultServerOptions>>((jwt, serverOpts) =>
-                ConfigureJwtBearer(jwt, serverOpts.Value.Auth.OAuth));
+        var authMode = configuration[$"{DotVaultServerOptions.SectionName}:Auth:Mode"]?.Trim();
+        var isBearerMode = string.Equals(authMode, AuthOptions.ModeBearer, StringComparison.OrdinalIgnoreCase);
+
+        if (isBearerMode)
+            RegisterBearerAuth(services);
+        else
+            RegisterOAuthJwtAuth(services);
 
         services.AddHttpContextAccessor();
         services.AddScoped<AdminAccessEvaluator>();
@@ -35,6 +38,21 @@ public static class OAuthSetup
                 ConfigureForwardedHeaders(forwarded, serverOpts.Value.Auth.ForwardedHeaders));
 
         return services;
+    }
+
+    private static void RegisterBearerAuth(IServiceCollection services)
+    {
+        services.AddAuthentication(DotVaultAuthClaims.SchemeName)
+            .AddScheme<DotVaultBearerAuthenticationOptions, DotVaultBearerAuthenticationHandler>(
+                DotVaultAuthClaims.SchemeName, _ => { });
+    }
+
+    private static void RegisterOAuthJwtAuth(IServiceCollection services)
+    {
+        services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme).AddJwtBearer();
+        services.AddOptions<JwtBearerOptions>(JwtBearerDefaults.AuthenticationScheme)
+            .Configure<IOptions<DotVaultServerOptions>>((jwt, serverOpts) =>
+                ConfigureJwtBearer(jwt, serverOpts.Value.Auth));
     }
 
     public static void NormalizeRoleClaims(ClaimsPrincipal? principal, string rolesClaim)
@@ -53,8 +71,9 @@ public static class OAuthSetup
         }
     }
 
-    private static void ConfigureJwtBearer(JwtBearerOptions jwt, OAuthOptions oauth)
+    private static void ConfigureJwtBearer(JwtBearerOptions jwt, AuthOptions auth)
     {
+        var oauth = auth.OAuth;
         jwt.MetadataAddress = oauth.MetadataAddress;
         jwt.RequireHttpsMetadata = oauth.RequireHttpsMetadata;
         jwt.MapInboundClaims = false;
@@ -70,12 +89,26 @@ public static class OAuthSetup
         };
         jwt.Events = new JwtBearerEvents
         {
+            OnMessageReceived = ctx => HandleJwtMessageReceived(ctx, auth.RequestHeader),
             OnTokenValidated = ctx =>
             {
                 NormalizeRoleClaims(ctx.Principal, oauth.RolesClaim);
                 return Task.CompletedTask;
             }
         };
+    }
+
+    private static Task HandleJwtMessageReceived(MessageReceivedContext ctx, string? customHeader)
+    {
+        if (string.IsNullOrWhiteSpace(customHeader))
+            return Task.CompletedTask;
+
+        if (AuthHeaderExtractor.TryExtractBearerToken(ctx.Request.Headers, customHeader, out var token, out var headerPresent))
+            ctx.Token = token;
+        else if (headerPresent)
+            ctx.Fail("Malformed bearer authorization header.");
+
+        return Task.CompletedTask;
     }
 
     private static void ConfigureAuthorizationPolicies(AuthorizationOptions auth)

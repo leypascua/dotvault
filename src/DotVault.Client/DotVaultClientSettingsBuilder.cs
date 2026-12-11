@@ -25,6 +25,7 @@ public sealed class DotVaultClientSettingsBuilder
     private Func<DateTimeOffset> _utcNow = () => DateTimeOffset.UtcNow;
     private Func<TimeSpan, CancellationToken, Task> _delay = Task.Delay;
     private bool _requireWireEncryption = true;
+    private string? _authHeaderName;
 
     public DotVaultClientSettingsBuilder WithHostUri(string hostUri)
     {
@@ -121,6 +122,12 @@ public sealed class DotVaultClientSettingsBuilder
         return this;
     }
 
+    public DotVaultClientSettingsBuilder WithAuthHeader(string headerName)
+    {
+        _authHeaderName = ValidateAuthHeaderName(headerName);
+        return this;
+    }
+
     public DotVaultClientSettingsBuilder FromEnvironment(string context, string? environment = null)
     {
         _defaultContext = context;
@@ -151,15 +158,16 @@ public sealed class DotVaultClientSettingsBuilder
         var resolvedEnv = EnvironmentConfigResolver.Resolve(context, _defaultEnvironment, _environmentReader);
         var localPath = resolvedEnv.LocalSecretsFilePath;
         var hostUri = ResolveHostUri(resolvedEnv, localPath);
-        var oauth = ResolveOAuth(resolvedEnv, localPath);
+        var (oauth, staticToken, reloader) = ResolveAuthentication(context, resolvedEnv, localPath);
+        var authHeader = ResolveAuthHeader(resolvedEnv);
         var defaultEnv = ResolveDefaultEnvironment(resolvedEnv, localPath);
 
         return new DotVaultClientSettings(
             hostUri, context, defaultEnv, resolvedEnv.EffectiveEnvironment, localPath,
             _timeout, new RetryPolicyOptions(_maxRetries, _retryInitialDelay), _cacheTtl,
-            oauth, _staticAccessToken, _tokenProvider,
+            oauth, staticToken, _tokenProvider,
             _httpClient, _disposeHttpClient, _httpMessageHandler, _disposeHttpMessageHandler,
-            _environmentReader, _utcNow, _delay, _requireWireEncryption);
+            _environmentReader, _utcNow, _delay, _requireWireEncryption, authHeader, reloader);
     }
 
     private static string? ValidateOptionalContext(string? rawContext)
@@ -203,28 +211,84 @@ public sealed class DotVaultClientSettingsBuilder
         return new Uri(normalized, UriKind.Absolute);
     }
 
-    private OAuthClientCredentialsOptions? ResolveOAuth(ResolvedEnvironmentConfig resolvedEnv, string? localPath)
+    private (OAuthClientCredentialsOptions? OAuth, string? StaticToken, ConfBearerTokenReloader? Reloader) ResolveAuthentication(
+        string? context,
+        ResolvedEnvironmentConfig resolvedEnv,
+        string? localPath)
     {
         if (_oauthOptions is not null)
         {
             if (string.IsNullOrWhiteSpace(localPath))
                 _oauthOptions.Validate().GetValueOrThrow();
-            return _oauthOptions.CloneNormalized();
+            return (_oauthOptions.CloneNormalized(), null, null);
         }
 
-        if (!_fromEnvironmentRequested || !string.IsNullOrWhiteSpace(localPath) ||
-            _staticAccessToken is not null || _tokenProvider is not null)
-            return null;
+        if (_staticAccessToken is not null || _tokenProvider is not null)
+            return (null, _staticAccessToken, null);
 
-        return BuildEnvOAuthOrNull(resolvedEnv);
+        if (!_fromEnvironmentRequested || !string.IsNullOrWhiteSpace(localPath))
+            return (null, null, null);
+
+        return ResolveEnvAuthentication(context, resolvedEnv);
     }
+
+    private (OAuthClientCredentialsOptions? OAuth, string? StaticToken, ConfBearerTokenReloader? Reloader) ResolveEnvAuthentication(
+        string? context,
+        ResolvedEnvironmentConfig env)
+    {
+        var hasBearer = !string.IsNullOrWhiteSpace(env.AuthBearerToken);
+        var hasOAuth = HasAnyOAuthSetting(env);
+        if (hasBearer && hasOAuth)
+            throw new DotVaultException(
+                "Both AUTH_BEARER_TOKEN and OAUTH_* credentials are configured in the environment. Configure only one authentication mode.",
+                "AmbiguousAuthOptions");
+
+        if (hasBearer)
+        {
+            var reloader = !string.IsNullOrWhiteSpace(env.AuthBearerTokenConfPath) && !string.IsNullOrWhiteSpace(context)
+                ? new ConfBearerTokenReloader(env.AuthBearerTokenConfPath!, context!, env.RemoteEnvironment, env.AuthBearerToken!, _environmentReader)
+                : null;
+            return (null, env.AuthBearerToken, reloader);
+        }
+
+        return (BuildEnvOAuthOrNull(env), null, null);
+    }
+
+    private string ResolveAuthHeader(ResolvedEnvironmentConfig env)
+    {
+        if (!string.IsNullOrWhiteSpace(_authHeaderName))
+            return _authHeaderName!;
+
+        if (_fromEnvironmentRequested && !string.IsNullOrWhiteSpace(env.AuthHeaderName))
+            return ValidateAuthHeaderName(env.AuthHeaderName!);
+
+        return "Authorization";
+    }
+
+    private static string ValidateAuthHeaderName(string headerName)
+    {
+        var trimmed = headerName?.Trim();
+        if (string.IsNullOrEmpty(trimmed) || trimmed!.Length > 128 || trimmed[0] == '-' || trimmed[trimmed.Length - 1] == '-')
+            throw new DotVaultException($"Invalid DotVault auth header name '{headerName}'.", "InvalidAuthHeader");
+
+        foreach (var ch in trimmed)
+        {
+            var valid = (ch >= 'A' && ch <= 'Z') || (ch >= 'a' && ch <= 'z') || (ch >= '0' && ch <= '9') || ch == '-';
+            if (!valid)
+                throw new DotVaultException($"Invalid DotVault auth header name '{headerName}'.", "InvalidAuthHeader");
+        }
+
+        return trimmed;
+    }
+
+    private static bool HasAnyOAuthSetting(ResolvedEnvironmentConfig env) =>
+        !string.IsNullOrWhiteSpace(env.TokenUrl)
+        || !string.IsNullOrWhiteSpace(env.ClientId)
+        || !string.IsNullOrWhiteSpace(env.ClientSecret);
 
     private static OAuthClientCredentialsOptions? BuildEnvOAuthOrNull(ResolvedEnvironmentConfig env)
     {
-        var hasAny = !string.IsNullOrWhiteSpace(env.TokenUrl)
-            || !string.IsNullOrWhiteSpace(env.ClientId)
-            || !string.IsNullOrWhiteSpace(env.ClientSecret);
-        if (!hasAny)
+        if (!HasAnyOAuthSetting(env))
             return null;
 
         var options = new OAuthClientCredentialsOptions

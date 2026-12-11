@@ -25,7 +25,9 @@ public sealed class DotVaultClientSettings
         Func<string, string?> environmentReader,
         Func<DateTimeOffset> utcNow,
         Func<TimeSpan, CancellationToken, Task> delay,
-        bool requireWireEncryption = true)
+        bool requireWireEncryption = true,
+        string authHeaderName = "Authorization",
+        ConfBearerTokenReloader? confBearerReloader = null)
     {
         HostUri = hostUri;
         DefaultContext = defaultContext;
@@ -46,6 +48,8 @@ public sealed class DotVaultClientSettings
         UtcNow = utcNow;
         Delay = delay;
         RequireWireEncryption = requireWireEncryption;
+        AuthHeaderName = authHeaderName;
+        ConfBearerReloader = confBearerReloader;
     }
 
     public Uri? HostUri { get; }
@@ -68,6 +72,8 @@ public sealed class DotVaultClientSettings
 
     public bool RequireWireEncryption { get; }
 
+    public string AuthHeaderName { get; }
+
     internal string EffectiveEnvironment { get; }
 
     internal RetryPolicyOptions RetryPolicy { get; }
@@ -77,6 +83,8 @@ public sealed class DotVaultClientSettings
     internal string? StaticAccessToken { get; }
 
     internal Func<CancellationToken, Task<string>>? TokenProvider { get; }
+
+    internal ConfBearerTokenReloader? ConfBearerReloader { get; }
 
     internal HttpClient? HttpClient { get; }
 

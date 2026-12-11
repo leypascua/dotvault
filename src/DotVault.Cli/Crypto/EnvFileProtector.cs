@@ -86,6 +86,25 @@ public static class EnvFileProtector
         };
     }
 
+    public static Result<string> ReEncryptRotatedEnvelopeJson(
+        string plaintextContent,
+        string context,
+        string environment,
+        string kmsProvider,
+        string? masterKeyFileOption = null,
+        Func<string, string?>? getEnv = null)
+    {
+        var scope = BuildScope(context, environment);
+        if (kmsProvider == DpapiKms)
+            return EncryptWithDpapi(plaintextContent, scope);
+
+        if (kmsProvider != MasterKeyKms)
+            return CliError.Validation("InvalidKmsProvider", $"Unsupported KMS provider '{kmsProvider}'.");
+
+        var keyResult = ResolveRotationMasterKeyBytes(context, environment, masterKeyFileOption, getEnv ?? Environment.GetEnvironmentVariable);
+        return keyResult.IsFailure ? keyResult.Error : EncryptBytesWithMasterKey(keyResult.Value, plaintextContent, scope);
+    }
+
     public static Result<string> WriteEncryptedFile(string destDirectory, string sourcePath, string envelopeJson)
     {
         try
@@ -100,6 +119,46 @@ public static class EnvFileProtector
         {
             return CliError.Io("EncryptedFileWriteFailed", $"Failed to write encrypted configuration file: {ex.Message}");
         }
+    }
+
+    public static Result<string> WriteEncryptedFileToPath(string targetPath, string envelopeJson)
+    {
+        try
+        {
+            var fullPath = Path.GetFullPath(targetPath);
+            var fullDir = Path.GetDirectoryName(fullPath)
+                ?? throw new InvalidOperationException($"Cannot determine directory for '{fullPath}'.");
+            Directory.CreateDirectory(fullDir);
+            WritePreservingDirectoryAcls(fullDir, fullPath, envelopeJson);
+            return fullPath;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return CliError.Io("EncryptedFileWriteFailed", $"Failed to write encrypted configuration file: {ex.Message}");
+        }
+    }
+
+    public static Result<(string Plaintext, string KmsProvider)> DecryptEnvelopeJson(
+        string envelopeJson,
+        string context,
+        string environment,
+        string? masterKeyFileOption = null,
+        Func<string, string?>? getEnv = null)
+    {
+        var envelope = ParseEnvelope(envelopeJson);
+        if (envelope.IsFailure) return envelope.Error;
+
+        var expectedScope = BuildScope(context, environment);
+        if (!string.Equals(envelope.Value.Scope, expectedScope, StringComparison.Ordinal))
+            return CliError.Validation("ConfScopeMismatch",
+                $"Encrypted configuration scope '{envelope.Value.Scope}' does not match expected '{expectedScope}'.");
+
+        return envelope.Value.Algorithm switch
+        {
+            DpapiAlgorithm => DecryptWithDpapi(envelope.Value),
+            MasterKeyAlgorithm => DecryptWithMasterKey(envelope.Value, context, environment, masterKeyFileOption, getEnv ?? Environment.GetEnvironmentVariable),
+            _ => CliError.Validation("UnsupportedConfAlgorithm", $"Unsupported encrypted configuration algorithm '{envelope.Value.Algorithm}'.")
+        };
     }
 
     public static Result<string> GenerateMasterKeyFile(string outputPath, bool force)
@@ -313,6 +372,164 @@ public static class EnvFileProtector
         catch (FormatException)
         {
             return CliError.Validation("InvalidConfMasterKey", "Master key must be a valid base64-encoded 256-bit (32-byte) key.");
+        }
+    }
+
+    private static Result<EnvxEnvelopeDto> ParseEnvelope(string envelopeJson)
+    {
+        try
+        {
+            var envelope = JsonSerializer.Deserialize<EnvxEnvelopeDto>(envelopeJson, EnvelopeJsonOptions);
+            if (envelope is null || envelope.Version != FormatVersion || string.IsNullOrWhiteSpace(envelope.Algorithm) || string.IsNullOrWhiteSpace(envelope.Ciphertext))
+                return CliError.Validation("InvalidConfEnvelope", "Encrypted configuration file has an invalid or unsupported envelope.");
+
+            return envelope;
+        }
+        catch (JsonException)
+        {
+            return CliError.Validation("InvalidConfEnvelope", "Encrypted configuration file is not valid JSON.");
+        }
+    }
+
+    private static Result<(string Plaintext, string KmsProvider)> DecryptWithDpapi(EnvxEnvelopeDto envelope)
+    {
+        if (!OperatingSystem.IsWindows())
+            return CliError.Configuration("DpapiUnsupported", "Windows DPAPI decryption is only supported on Windows.");
+
+        return UnprotectWindowsDpapi(envelope);
+    }
+
+    [SupportedOSPlatform("windows")]
+    private static Result<(string Plaintext, string KmsProvider)> UnprotectWindowsDpapi(EnvxEnvelopeDto envelope)
+    {
+        var cipher = DecodeBase64Url(envelope.Ciphertext);
+        if (cipher.IsFailure) return cipher.Error;
+
+        var entropy = Utf8NoBom.GetBytes($"dotvault-envx-v1|{DpapiAlgorithm}|{envelope.Scope}");
+        byte[]? plain = null;
+        try
+        {
+            plain = ProtectedData.Unprotect(cipher.Value, entropy, DataProtectionScope.LocalMachine);
+            return (Utf8NoBom.GetString(plain), DpapiKms);
+        }
+        catch (CryptographicException ex)
+        {
+            return CliError.Io("ConfDecryptionFailed", $"Failed to decrypt DPAPI configuration: {ex.Message}");
+        }
+        finally
+        {
+            if (plain is not null)
+                CryptographicOperations.ZeroMemory(plain);
+        }
+    }
+
+    private static Result<(string Plaintext, string KmsProvider)> DecryptWithMasterKey(
+        EnvxEnvelopeDto envelope,
+        string context,
+        string environment,
+        string? masterKeyFileOption,
+        Func<string, string?> getEnv)
+    {
+        var keyResult = ResolveRotationMasterKeyBytes(context, environment, masterKeyFileOption, getEnv);
+        if (keyResult.IsFailure) return keyResult.Error;
+
+        return DecryptBytesWithMasterKey(keyResult.Value, envelope);
+    }
+
+    private static Result<(string Plaintext, string KmsProvider)> DecryptBytesWithMasterKey(byte[] masterKey, EnvxEnvelopeDto envelope)
+    {
+        var iv = DecodeBase64Url(envelope.Iv);
+        var ct = DecodeBase64Url(envelope.Ciphertext);
+        var tag = DecodeBase64Url(envelope.Tag);
+        if (iv.IsFailure || ct.IsFailure || tag.IsFailure || iv.Value.Length != AesIvSizeBytes)
+        {
+            CryptographicOperations.ZeroMemory(masterKey);
+            return CliError.Validation("InvalidConfEnvelope", "Encrypted configuration envelope is missing valid IV, ciphertext, or MAC tag.");
+        }
+
+        var encKey = HMACSHA256.HashData(masterKey, EncInfoBytes);
+        var macKey = HMACSHA256.HashData(masterKey, MacInfoBytes);
+        byte[]? plain = null;
+        try
+        {
+            var expectedTag = ComputeTag(macKey, envelope.Scope, iv.Value, ct.Value);
+            if (!CryptographicOperations.FixedTimeEquals(expectedTag, tag.Value))
+                return CliError.Validation("ConfTampered", "Encrypted configuration failed integrity verification (wrong master key or tampered file).");
+
+            plain = DecryptAesCbc(encKey, iv.Value, ct.Value);
+            return (Utf8NoBom.GetString(plain), MasterKeyKms);
+        }
+        catch (CryptographicException)
+        {
+            return CliError.Validation("ConfDecryptionFailed", "Failed to decrypt master-key configuration.");
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(masterKey);
+            CryptographicOperations.ZeroMemory(encKey);
+            CryptographicOperations.ZeroMemory(macKey);
+            if (plain is not null)
+                CryptographicOperations.ZeroMemory(plain);
+        }
+    }
+
+    internal static Result<byte[]> ResolveRotationMasterKeyBytes(
+        string context,
+        string environment,
+        string? masterKeyFileOption,
+        Func<string, string?> getEnv)
+    {
+        var cliResult = ResolveMasterKeyBytes(masterKeyFileOption, getEnv);
+        if (cliResult.IsSuccess || cliResult.Error.Code != "MissingConfMasterKey")
+            return cliResult;
+
+        var ctxSeg = CliInputNormalizer.SanitizeEnvSegment(context);
+        var envSeg = CliInputNormalizer.SanitizeEnvSegment(environment);
+        string[] prefixes = [$"DV_{ctxSeg}_{envSeg}_MASTER_KEY", $"DV_{envSeg}_MASTER_KEY", "DV_MASTER_KEY"];
+        foreach (var prefix in prefixes)
+        {
+            var tier = TryResolveMasterKeyTier(prefix, getEnv);
+            if (tier.HasValue)
+                return tier.Value;
+        }
+
+        return cliResult;
+    }
+
+    private static Result<byte[]>? TryResolveMasterKeyTier(string prefix, Func<string, string?> getEnv)
+    {
+        var inline = TrimOrNull(getEnv(prefix));
+        var file = TrimOrNull(getEnv(prefix + "_FILE"));
+        if (inline is null && file is null)
+            return null;
+
+        if (inline is not null && file is not null)
+            return CliError.Configuration("InvalidConfMasterKey", $"Configure either {prefix} or {prefix}_FILE, not both.");
+
+        return file is not null ? ReadMasterKeyFile(file) : DecodeMasterKey(inline!);
+    }
+
+    private static byte[] DecryptAesCbc(byte[] encKey, byte[] iv, ReadOnlySpan<byte> ciphertext)
+    {
+        using var aes = Aes.Create();
+        aes.Key = encKey;
+        return aes.DecryptCbc(ciphertext, iv, PaddingMode.PKCS7);
+    }
+
+    private static Result<byte[]> DecodeBase64Url(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw))
+            return CliError.Validation("InvalidConfEnvelope", "Missing base64url field in encrypted configuration.");
+
+        var padded = raw.Trim().Replace('-', '+').Replace('_', '/');
+        padded = (padded.Length % 4) switch { 2 => padded + "==", 3 => padded + "=", _ => padded };
+        try
+        {
+            return Convert.FromBase64String(padded);
+        }
+        catch (FormatException)
+        {
+            return CliError.Validation("InvalidConfEnvelope", "Invalid base64url field in encrypted configuration.");
         }
     }
 

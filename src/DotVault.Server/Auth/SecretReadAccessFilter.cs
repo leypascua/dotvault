@@ -23,8 +23,8 @@ public sealed class SecretReadAccessFilter(
         if (adminAccess != AdminAccessKind.None)
             return await next(context);
 
-        var oauth = serverOptions.Value.Auth.OAuth;
-        var isAllowed = await IsClientAuthorizedForContextAsync(httpContext, oauth, httpContext.RequestAborted);
+        var auth = serverOptions.Value.Auth;
+        var isAllowed = await IsClientAuthorizedForContextAsync(httpContext, auth, httpContext.RequestAborted);
         return isAllowed
             ? await next(context)
             : Error.Forbidden("SecretReadDenied", "Client is not authorized to read secrets for this context.").ToProblemResult();
@@ -49,23 +49,30 @@ public sealed class SecretReadAccessFilter(
 
     private async Task<bool> IsClientAuthorizedForContextAsync(
         HttpContext httpContext,
-        OAuthOptions oauth,
+        AuthOptions auth,
         CancellationToken ct)
     {
-        var clientId = ResolveClientId(httpContext.User, oauth.ClientIdClaim);
+        if (auth.IsBearerMode && !IsContextBearerToken(httpContext.User))
+            return false;
+
+        var clientId = ResolveClientId(httpContext.User, auth.OAuth.ClientIdClaim);
         var contextRoute = httpContext.Request.RouteValues["context"]?.ToString();
         var normalizedContext = InputNormalizer.NormalizeContextName(contextRoute);
         if (clientId is null || normalizedContext.IsFailure)
             return false;
 
         var vaultContext = await db.FindContextByNormalizedNameAsync(normalizedContext.Value.Normalized, ct);
-        if (vaultContext is null)
+        if (vaultContext is null || (auth.IsBearerMode && !MatchesTokenContext(httpContext.User, vaultContext.Id)))
             return false;
 
         var registeredClient = await db.FindContextClientAsync(vaultContext.Id, clientId, ct);
-        if (registeredClient is null)
-            return false;
-
-        return IpAllowlistMatcher.IsAllowed(httpContext.Connection.RemoteIpAddress, registeredClient.AllowedIpRanges);
+        return registeredClient is not null &&
+               IpAllowlistMatcher.IsAllowed(httpContext.Connection.RemoteIpAddress, registeredClient.AllowedIpRanges);
     }
+
+    private static bool IsContextBearerToken(ClaimsPrincipal principal) =>
+        string.Equals(principal.FindFirst(DotVaultAuthClaims.TokenKindClaim)?.Value, DotVaultAuthClaims.TokenKindContext, StringComparison.Ordinal);
+
+    private static bool MatchesTokenContext(ClaimsPrincipal principal, Guid contextId) =>
+        string.Equals(principal.FindFirst(DotVaultAuthClaims.ContextIdClaim)?.Value, contextId.ToString("N"), StringComparison.Ordinal);
 }

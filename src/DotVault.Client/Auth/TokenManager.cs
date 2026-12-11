@@ -16,6 +16,7 @@ internal sealed class TokenManager : IDisposable
     private (OAuthAccessToken Token, DateTimeOffset RefreshAtUtc)? _cachedToken;
     private string? _staticToken;
     private Func<CancellationToken, Task<string>>? _tokenProvider;
+    private ConfBearerTokenReloader? _confBearerReloader;
 
     public TokenManager(
         DotVaultHttpTransport transport,
@@ -23,7 +24,8 @@ internal sealed class TokenManager : IDisposable
         OAuthClientCredentialsOptions? oauthOptions = null,
         string? staticToken = null,
         Func<CancellationToken, Task<string>>? tokenProvider = null,
-        Func<DateTimeOffset>? utcNow = null)
+        Func<DateTimeOffset>? utcNow = null,
+        ConfBearerTokenReloader? confBearerReloader = null)
     {
         _transport = transport;
         _isLocalMode = isLocalMode;
@@ -31,9 +33,10 @@ internal sealed class TokenManager : IDisposable
         _staticToken = string.IsNullOrWhiteSpace(staticToken) ? null : staticToken!.Trim();
         _tokenProvider = tokenProvider;
         _utcNow = utcNow ?? (() => DateTimeOffset.UtcNow);
+        _confBearerReloader = confBearerReloader;
     }
 
-    public bool CanRefresh => !_isLocalMode && _oauthOptions is not null;
+    public bool CanRefresh => !_isLocalMode && (_oauthOptions is not null || _confBearerReloader is not null);
 
     public void UseAccessToken(string accessToken)
     {
@@ -44,6 +47,7 @@ internal sealed class TokenManager : IDisposable
         _tokenProvider = null;
         _oauthOptions = null;
         _cachedToken = null;
+        _confBearerReloader = null;
     }
 
     public void UseTokenProvider(Func<CancellationToken, Task<string>> tokenProvider)
@@ -52,6 +56,7 @@ internal sealed class TokenManager : IDisposable
         _staticToken = null;
         _oauthOptions = null;
         _cachedToken = null;
+        _confBearerReloader = null;
     }
 
     public async Task<OAuthAccessToken> LoginOAuthAsync(OAuthClientCredentialsOptions? options, CancellationToken ct)
@@ -68,6 +73,7 @@ internal sealed class TokenManager : IDisposable
             _oauthOptions = effective.CloneNormalized();
             _staticToken = null;
             _tokenProvider = null;
+            _confBearerReloader = null;
             return await AcquireAndCacheTokenAsync(_oauthOptions, ct).ConfigureAwait(false);
         }
         finally
@@ -84,6 +90,9 @@ internal sealed class TokenManager : IDisposable
         if (_tokenProvider is not null)
             return await InvokeTokenProviderAsync(_tokenProvider, ct).ConfigureAwait(false);
 
+        if (_confBearerReloader is not null)
+            return _confBearerReloader.GetToken();
+
         if (_staticToken is not null)
             return _staticToken;
 
@@ -95,6 +104,9 @@ internal sealed class TokenManager : IDisposable
 
     public async Task<string> RefreshAfterUnauthorizedAsync(string rejectedToken, CancellationToken ct)
     {
+        if (_confBearerReloader is not null)
+            return _confBearerReloader.ForceReload(rejectedToken);
+
         if (_oauthOptions is null)
             throw new DotVaultException("Cannot refresh token because OAuth client credentials are not configured.", "NotAuthenticated");
 

@@ -12,7 +12,7 @@ import { renderTokenStep } from './steps/tokenStep';
 const STEP_LABELS = [
   '1. Setup Token',
   '2. Database',
-  '3. OAuth / OIDC',
+  '3. Authentication',
   '4. Admin Client',
   '5. First Context',
   '6. Review',

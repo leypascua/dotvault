@@ -19,6 +19,10 @@ public sealed class CliProfileEntry
 
     public string? ProtectedClientSecret { get; set; }
 
+    public string? ProtectedBearerToken { get; set; }
+
+    public string? AuthHeader { get; set; }
+
     public string? Scopes { get; set; }
 
     public string? Description { get; set; }
@@ -29,7 +33,8 @@ public sealed class CliProfileEntry
 public sealed record ConnectionOverrides(
     string? ProfileName = null,
     string? EndpointUrl = null,
-    string? AccessToken = null);
+    string? AccessToken = null,
+    string? AuthHeader = null);
 
 public sealed record ResolvedConnectionConfig(
     string? ProfileName,
@@ -39,7 +44,8 @@ public sealed record ResolvedConnectionConfig(
     string? TokenUrl,
     string? ClientId,
     string? ClientSecret,
-    string? Scopes)
+    string? Scopes,
+    string AuthHeader = "Authorization")
 {
     public string DescribeTarget() =>
         string.IsNullOrEmpty(ProfileName) ? EndpointUrl : $"{ProfileName} ({EndpointUrl})";

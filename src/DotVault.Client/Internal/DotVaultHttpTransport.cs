@@ -21,17 +21,20 @@ internal sealed class DotVaultHttpTransport
     private readonly RetryPolicyOptions _retryPolicy;
     private readonly Func<DateTimeOffset> _utcNow;
     private readonly Func<TimeSpan, CancellationToken, Task> _delay;
+    private readonly string _authHeaderName;
 
     public DotVaultHttpTransport(
         HttpClient httpClient,
         RetryPolicyOptions retryPolicy,
         Func<DateTimeOffset>? utcNow = null,
-        Func<TimeSpan, CancellationToken, Task>? delay = null)
+        Func<TimeSpan, CancellationToken, Task>? delay = null,
+        string? authHeaderName = null)
     {
         _httpClient = httpClient;
         _retryPolicy = retryPolicy;
         _utcNow = utcNow ?? (() => DateTimeOffset.UtcNow);
         _delay = delay ?? Task.Delay;
+        _authHeaderName = string.IsNullOrWhiteSpace(authHeaderName) ? "Authorization" : authHeaderName!.Trim();
     }
 
     public async Task<T> GetEncryptedAuthorizedJsonAsync<T>(
@@ -324,7 +327,7 @@ internal sealed class DotVaultHttpTransport
         }
     }
 
-    private static HttpRequestMessage BuildAuthorizedGet(string requestUri, string accessToken, string? clientTransportKeyHeader = null)
+    private HttpRequestMessage BuildAuthorizedGet(string requestUri, string accessToken, string? clientTransportKeyHeader = null)
     {
         var request = new HttpRequestMessage(HttpMethod.Get, requestUri);
         if (!string.IsNullOrWhiteSpace(clientTransportKeyHeader))
@@ -334,8 +337,16 @@ internal sealed class DotVaultHttpTransport
         }
 
         request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
-        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", accessToken);
+        ApplyAuthHeader(request, accessToken);
         return request;
+    }
+
+    private void ApplyAuthHeader(HttpRequestMessage request, string accessToken)
+    {
+        if (string.Equals(_authHeaderName, "Authorization", StringComparison.OrdinalIgnoreCase))
+            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", accessToken);
+        else
+            request.Headers.TryAddWithoutValidation(_authHeaderName, "Bearer " + accessToken);
     }
 
     private static HttpRequestMessage BuildFormPost(string url, IReadOnlyCollection<KeyValuePair<string, string>> formFields)

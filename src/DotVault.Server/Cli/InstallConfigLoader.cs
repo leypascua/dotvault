@@ -1,3 +1,4 @@
+using DotVault.Server.Auth;
 using DotVault.Server.Common;
 using DotVault.Server.Configuration;
 using DotVault.Server.Features.Onboarding;
@@ -11,11 +12,13 @@ public sealed record InstallConfig(
     string DatabaseProvider,
     string InstallDbConnectionString,
     string? RuntimeDbConnectionString,
-    string OAuthMetadataAddress,
+    string? OAuthMetadataAddress,
     string? OAuthIssuer,
     bool OAuthRequireHttpsMetadata,
     string? PathBase,
-    bool ForwardedHeadersEnabled);
+    bool ForwardedHeadersEnabled,
+    string AuthMode = AuthOptions.ModeOAuth,
+    string? AuthRequestHeader = null);
 
 public static class InstallConfigLoader
 {
@@ -25,6 +28,8 @@ public static class InstallConfigLoader
     public const string DbProviderKey = ServerEnvVars.DbProvider;
     public const string InstallDbConnectionKey = ServerEnvVars.InstallDbConnectionString;
     public const string RuntimeDbConnectionKey = ServerEnvVars.RuntimeDbConnectionString;
+    public const string AuthModeKey = ServerEnvVars.AuthMode;
+    public const string AuthRequestHeaderKey = ServerEnvVars.AuthRequestHeader;
     public const string OAuthMetadataKey = ServerEnvVars.OAuthMetadataAddress;
     public const string OAuthIssuerKey = ServerEnvVars.OAuthIssuer;
     public const string OAuthRequireHttpsKey = ServerEnvVars.OAuthRequireHttpsMetadata;
@@ -93,7 +98,13 @@ public static class InstallConfigLoader
         # NEVER persisted (operator will enter it in the Onboarding UI).
         {RuntimeDbConnectionKey}=
 
-        # REQUIRED: OIDC Discovery endpoint (typically ends with /.well-known/openid-configuration)
+        # Authentication mode: OAuth (default, external OIDC IdP) or Bearer (built-in opaque tokens)
+        {AuthModeKey}=OAuth
+
+        # Optional custom auth request header (e.g., X-DOTVAULT-Authorization) when a reverse proxy uses Authorization
+        {AuthRequestHeaderKey}=
+
+        # REQUIRED when {AuthModeKey}=OAuth: OIDC Discovery endpoint (typically ends with /.well-known/openid-configuration)
         {OAuthMetadataKey}=
 
         # OPTIONAL: Expected OIDC Issuer (when set, verified against discovered 'issuer')
@@ -121,10 +132,28 @@ public static class InstallConfigLoader
         var installConn = Require(values, InstallDbConnectionKey);
         if (installConn.IsFailure) return installConn.Error;
 
-        var oauthMeta = Require(values, OAuthMetadataKey);
-        if (oauthMeta.IsFailure) return oauthMeta.Error;
+        var authMode = NormalizeAuthMode(Optional(values, AuthModeKey));
+        if (authMode.IsFailure) return authMode.Error;
 
-        return new CoreFields(env.Value, Path.GetFullPath(configDir.Value), provider.Value, installConn.Value, oauthMeta.Value);
+        var authHeader = AuthHeaderExtractor.ValidateHeaderName(Optional(values, AuthRequestHeaderKey));
+        if (authHeader.IsFailure) return authHeader.Error;
+
+        string? oauthMeta = Optional(values, OAuthMetadataKey);
+        if (!string.Equals(authMode.Value, AuthOptions.ModeBearer, StringComparison.OrdinalIgnoreCase) && oauthMeta is null)
+            return Error.Validation("MissingInstallSetting", $"Required setting '{OAuthMetadataKey}' is missing or empty in installation config.");
+
+        return new CoreFields(env.Value, Path.GetFullPath(configDir.Value), provider.Value, installConn.Value, oauthMeta, authMode.Value, authHeader.Value);
+    }
+
+    private static Result<string> NormalizeAuthMode(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw) || string.Equals(raw.Trim(), AuthOptions.ModeOAuth, StringComparison.OrdinalIgnoreCase))
+            return AuthOptions.ModeOAuth;
+
+        if (string.Equals(raw.Trim(), AuthOptions.ModeBearer, StringComparison.OrdinalIgnoreCase))
+            return AuthOptions.ModeBearer;
+
+        return Error.Validation("InvalidAuthMode", $"{AuthModeKey} must be 'OAuth' or 'Bearer'.");
     }
 
     private static Result<HostingFields> ParseHostingFields(IReadOnlyDictionary<string, string> values)
@@ -156,7 +185,9 @@ public static class InstallConfigLoader
             Optional(values, OAuthIssuerKey),
             hosting.RequireHttps,
             hosting.PathBase,
-            hosting.ForwardedHeaders);
+            hosting.ForwardedHeaders,
+            core.AuthMode,
+            core.AuthRequestHeader);
     }
 
     private static Result<string> Require(IReadOnlyDictionary<string, string> values, string key)
@@ -191,7 +222,9 @@ public static class InstallConfigLoader
         string ConfigurationDirectory,
         string DatabaseProvider,
         string InstallDbConnectionString,
-        string OAuthMetadataAddress);
+        string? OAuthMetadataAddress,
+        string AuthMode,
+        string? AuthRequestHeader);
 
     private sealed record HostingFields(bool RequireHttps, bool ForwardedHeaders, string? PathBase);
 }

@@ -18,6 +18,9 @@ public static class DotEnvParser
         }
     }
 
+    public static Result<Dictionary<string, string>> ParseText(string content) =>
+        Parse(content.Replace("\r\n", "\n", StringComparison.Ordinal).Split('\n'));
+
     public static Result<Dictionary<string, string>> Parse(IEnumerable<string> lines)
     {
         var values = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);

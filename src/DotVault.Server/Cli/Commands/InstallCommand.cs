@@ -50,7 +50,7 @@ public sealed class InstallCommand(
         if (!await VerifyOptionalRuntimeConnectionAsync(cfg, output, ct))
             return 1;
 
-        var oauth = await VerifyOidcAsync(cfg, output, ct);
+        var oauth = await VerifyAuthModeAsync(cfg, output, ct);
         if (oauth.IsFailure)
             return FailStep(output, oauth.Error.Message);
 
@@ -185,13 +185,28 @@ public sealed class InstallCommand(
         }
     }
 
+    private async Task<Result<TestOAuthResponse?>> VerifyAuthModeAsync(
+        InstallConfig cfg,
+        IConsoleOutput output,
+        CancellationToken ct)
+    {
+        if (string.Equals(cfg.AuthMode, AuthOptions.ModeBearer, StringComparison.OrdinalIgnoreCase))
+        {
+            output.Success("Auth mode is 'Bearer' (built-in opaque tokens); skipping OIDC discovery check.");
+            return Result.Success<TestOAuthResponse?>(null);
+        }
+
+        var result = await VerifyOidcAsync(cfg, output, ct);
+        return result.IsFailure ? result.Error : Result.Success<TestOAuthResponse?>(result.Value);
+    }
+
     private async Task<Result<TestOAuthResponse>> VerifyOidcAsync(
         InstallConfig cfg,
         IConsoleOutput output,
         CancellationToken ct)
     {
         output.Info("Verifying OIDC discovery metadata and JWKS...");
-        var req = new TestOAuthRequest(cfg.OAuthMetadataAddress, cfg.OAuthRequireHttpsMetadata, cfg.OAuthIssuer);
+        var req = new TestOAuthRequest(cfg.OAuthMetadataAddress!, cfg.OAuthRequireHttpsMetadata, cfg.OAuthIssuer);
         var result = await oidcValidator.TestAsync(req, ct);
         if (result.IsFailure)
             return result.Error;
@@ -222,7 +237,7 @@ public sealed class InstallCommand(
     private int FinalizePreparation(
         InstallConfig cfg,
         IReadOnlyList<string> appliedMigrations,
-        TestOAuthResponse oauth,
+        TestOAuthResponse? oauth,
         string configPath,
         bool keepConfig,
         IConsoleOutput output)
@@ -244,15 +259,17 @@ public sealed class InstallCommand(
     private void WritePreparationMarker(
         InstallConfig cfg,
         IReadOnlyList<string> appliedMigrations,
-        TestOAuthResponse oauth)
+        TestOAuthResponse? oauth)
     {
         var defaults = new InstallationPreparationDefaults(
             cfg.OAuthMetadataAddress,
-            string.IsNullOrWhiteSpace(cfg.OAuthIssuer) ? oauth.Issuer : cfg.OAuthIssuer,
+            string.IsNullOrWhiteSpace(cfg.OAuthIssuer) ? oauth?.Issuer : cfg.OAuthIssuer,
             cfg.OAuthRequireHttpsMetadata,
             cfg.KmsPath,
             cfg.PathBase,
-            cfg.ForwardedHeadersEnabled);
+            cfg.ForwardedHeadersEnabled,
+            cfg.AuthMode,
+            cfg.AuthRequestHeader);
 
         var marker = new InstallationPreparationMarker(
             InstallationPreparationStore.CurrentSchemaVersion,

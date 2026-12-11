@@ -26,12 +26,33 @@ public sealed class AdminAccessEvaluator(
         if (principal.Identity?.IsAuthenticated != true)
             return AdminAccessKind.None;
 
-        var oauth = serverOptions.Value.Auth.OAuth;
-        if (principal.IsInRole(oauth.AdminRole))
+        var auth = serverOptions.Value.Auth;
+        if (auth.IsBearerMode)
+            return await EvaluateBearerAdminAsync(principal, remoteIp, ct);
+
+        if (principal.IsInRole(auth.OAuth.AdminRole))
             return AdminAccessKind.Role;
 
-        var clientId = SecretReadAccessFilter.ResolveClientId(principal, oauth.ClientIdClaim);
+        var clientId = SecretReadAccessFilter.ResolveClientId(principal, auth.OAuth.ClientIdClaim);
         if (clientId is null)
+            return AdminAccessKind.None;
+
+        var adminClient = await db.FindAdminClientByClientIdAsync(clientId, ct);
+        return adminClient is not null && IpAllowlistMatcher.IsAllowed(remoteIp, adminClient.AllowedIpRanges)
+            ? AdminAccessKind.Client
+            : AdminAccessKind.None;
+    }
+
+    private async Task<AdminAccessKind> EvaluateBearerAdminAsync(
+        ClaimsPrincipal principal,
+        IPAddress? remoteIp,
+        CancellationToken ct)
+    {
+        if (!string.Equals(principal.FindFirst(DotVaultAuthClaims.TokenKindClaim)?.Value, DotVaultAuthClaims.TokenKindAdmin, StringComparison.Ordinal))
+            return AdminAccessKind.None;
+
+        var clientId = principal.FindFirst(DotVaultAuthClaims.ClientIdClaim)?.Value;
+        if (string.IsNullOrWhiteSpace(clientId))
             return AdminAccessKind.None;
 
         var adminClient = await db.FindAdminClientByClientIdAsync(clientId, ct);

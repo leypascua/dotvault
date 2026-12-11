@@ -45,6 +45,28 @@ namespace DotVault.Server.Data.Persistence.Migrations.SqlServer
                         .HasMaxLength(256)
                         .HasColumnType("nvarchar(256)");
 
+                    b.Property<DateTimeOffset?>("PreviousTokenExpiresAtUtc")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<string>("PreviousTokenHash")
+                        .HasMaxLength(64)
+                        .HasColumnType("nvarchar(64)");
+
+                    b.Property<string>("PreviousTokenId")
+                        .HasMaxLength(32)
+                        .HasColumnType("nvarchar(32)");
+
+                    b.Property<DateTimeOffset?>("TokenExpiresAtUtc")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<string>("TokenHash")
+                        .HasMaxLength(64)
+                        .HasColumnType("nvarchar(64)");
+
+                    b.Property<string>("TokenId")
+                        .HasMaxLength(32)
+                        .HasColumnType("nvarchar(32)");
+
                     b.Property<DateTimeOffset>("UpdatedAtUtc")
                         .HasColumnType("datetimeoffset");
 
@@ -52,6 +74,14 @@ namespace DotVault.Server.Data.Persistence.Migrations.SqlServer
 
                     b.HasIndex("OAuthClientId")
                         .IsUnique();
+
+                    b.HasIndex("PreviousTokenId")
+                        .IsUnique()
+                        .HasFilter("[PreviousTokenId] IS NOT NULL");
+
+                    b.HasIndex("TokenId")
+                        .IsUnique()
+                        .HasFilter("[TokenId] IS NOT NULL");
 
                     b.ToTable("AdminClients", (string)null);
                 });
@@ -78,10 +108,40 @@ namespace DotVault.Server.Data.Persistence.Migrations.SqlServer
                         .HasMaxLength(256)
                         .HasColumnType("nvarchar(256)");
 
+                    b.Property<DateTimeOffset?>("PreviousTokenExpiresAtUtc")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<string>("PreviousTokenHash")
+                        .HasMaxLength(64)
+                        .HasColumnType("nvarchar(64)");
+
+                    b.Property<string>("PreviousTokenId")
+                        .HasMaxLength(32)
+                        .HasColumnType("nvarchar(32)");
+
+                    b.Property<DateTimeOffset?>("TokenExpiresAtUtc")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<string>("TokenHash")
+                        .HasMaxLength(64)
+                        .HasColumnType("nvarchar(64)");
+
+                    b.Property<string>("TokenId")
+                        .HasMaxLength(32)
+                        .HasColumnType("nvarchar(32)");
+
                     b.Property<DateTimeOffset>("UpdatedAtUtc")
                         .HasColumnType("datetimeoffset");
 
                     b.HasKey("Id");
+
+                    b.HasIndex("PreviousTokenId")
+                        .IsUnique()
+                        .HasFilter("[PreviousTokenId] IS NOT NULL");
+
+                    b.HasIndex("TokenId")
+                        .IsUnique()
+                        .HasFilter("[TokenId] IS NOT NULL");
 
                     b.HasIndex("ContextId", "OAuthClientId")
                         .IsUnique();

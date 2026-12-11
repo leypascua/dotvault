@@ -103,7 +103,12 @@ function buildPreflightChecklist(state: WizardState, onGoToStep: (step: number) 
     items.push({ tone: 'is-warning', text: '⚠ Database has not been verified yet.', step: 1 });
   }
 
-  if (state.oauthTestResult?.reachable && state.oauthTestResult.jwksReachable) {
+  if (state.authMode === 'Bearer') {
+    items.push({
+      tone: 'is-success',
+      text: `✓ Built-in Bearer authentication selected (default TTL ${state.bearerDefaultTokenLifetimeDays}d, max ${state.bearerMaxTokenLifetimeDays}d, grace ${state.bearerRotationGraceMinutes}m).`,
+    });
+  } else if (state.oauthTestResult?.reachable && state.oauthTestResult.jwksReachable) {
     items.push({
       tone: 'is-success',
       text: `✓ OIDC discovery & JWKS verified (${state.oauthTestResult.signingKeyCount} signing key(s)).`,
@@ -116,7 +121,13 @@ function buildPreflightChecklist(state: WizardState, onGoToStep: (step: number) 
     });
   }
 
-  if (state.adminCredTestResult?.overallPassed) {
+  if (state.authMode === 'Bearer') {
+    items.push({
+      tone: 'is-info',
+      text: `ℹ Admin client "${state.adminClientId}" will receive a one-time bearer token upon initialization.`,
+      step: 3,
+    });
+  } else if (state.adminCredTestResult?.overallPassed) {
     items.push({ tone: 'is-success', text: `✓ Admin client "${state.adminClientId}" live credentials & JWT claims verified.` });
   } else if (state.adminCredTestResult) {
     items.push({
@@ -142,7 +153,7 @@ function buildPreflightChecklist(state: WizardState, onGoToStep: (step: number) 
     items.push({ tone: 'is-info', text: 'ℹ Initial context skipped (you can create contexts later via /api/v1/contexts).', step: 4 });
   }
 
-  if (!state.oauthRequireHttpsMetadata) {
+  if (state.authMode === 'OAuth' && !state.oauthRequireHttpsMetadata) {
     items.push({
       tone: 'is-warning',
       text: '⚠ RequireHttpsMetadata is disabled — only recommended for local/testing environments.',
@@ -192,15 +203,33 @@ function buildSummaryGrid(state: WizardState): HTMLElement {
     ['Config Directory', state.status.configurationDirectory],
     ['Database Provider', dbProviderDisplay],
     ['Connection String', maskConnectionString(state.dbConnectionString)],
-    ['OIDC Metadata', state.oauthMetadataAddress],
-    ['OIDC Issuer', state.oauthIssuer],
-    ['Audience / Admin Role', `${state.oauthAudience} / ${state.oauthAdminRole}`],
-    ['Client ID Claim', state.oauthClientIdClaim || '(default: azp, then client_id)'],
+    ['Auth Mode', state.authMode],
+  ];
+
+  if (state.authRequestHeader.trim()) {
+    rows.push(['Custom Auth Header', state.authRequestHeader.trim()]);
+  }
+
+  if (state.authMode === 'Bearer') {
+    rows.push(
+      ['Bearer TTL (Default / Max)', `${state.bearerDefaultTokenLifetimeDays}d / ${state.bearerMaxTokenLifetimeDays}d`],
+      ['Rotation Grace / Self-Rotate', `${state.bearerRotationGraceMinutes}m / ${state.bearerAllowSelfRotation ? 'Enabled' : 'Disabled'}`]
+    );
+  } else {
+    rows.push(
+      ['OIDC Metadata', state.oauthMetadataAddress],
+      ['OIDC Issuer', state.oauthIssuer],
+      ['Audience / Admin Role', `${state.oauthAudience} / ${state.oauthAdminRole}`],
+      ['Client ID Claim', state.oauthClientIdClaim || '(default: azp, then client_id)']
+    );
+  }
+
+  rows.push(
     ['First Admin Client ID', state.adminClientId],
     ['Admin Allowed IPs', state.adminAllowedIpRanges],
     ['First Context', contextDisplay],
-    ['Cache TTL / KEK Days', `${state.cacheSecretTtlMinutes}m / ${state.kmsKekLifetimeDays}d`],
-  ];
+    ['Cache TTL / KEK Days', `${state.cacheSecretTtlMinutes}m / ${state.kmsKekLifetimeDays}d`]
+  );
 
   if (state.pathBase.trim()) {
     rows.push(['Sub-Path Base', state.pathBase.trim()]);
@@ -255,6 +284,31 @@ function renderRestartProgress(
   root.appendChild(stepsBox);
 
   const endpointBase = `${window.location.origin}${resolveAppBasePath()}`;
+  if (res.adminBearerToken) {
+    const headerFlag = res.authRequestHeader ? ` --auth-header "${res.authRequestHeader}"` : '';
+    const profileCmd = `dotvault profile set ${res.environmentName.toLowerCase()} --endpoint "${endpointBase}" --bearer-token "${res.adminBearerToken}"${headerFlag} --default`;
+    root.appendChild(
+      createNotice(
+        'is-warning',
+        `Save your one-time Admin Bearer Token now (expires ${res.adminBearerTokenExpiresAtUtc ?? 'per policy'}). It is hashed in the database and will NEVER be shown again.`
+      )
+    );
+    root.appendChild(createCopySnippetBox(`One-Time Admin Bearer Token (${res.adminClientId})`, res.adminBearerToken));
+    root.appendChild(createCopySnippetBox('Configure DotVault CLI Profile', profileCmd));
+  }
+
+  if (res.initialContextClientTokens && res.initialContextClientTokens.length > 0) {
+    const lines = res.initialContextClientTokens.map(
+      (t) => `# Client: ${t.clientId} (expires ${t.tokenExpiresAtUtc})\nAUTH_BEARER_TOKEN=${t.bearerToken}`
+    );
+    root.appendChild(
+      createCopySnippetBox(
+        `One-Time Context Client Bearer Token(s) (${res.initialContextName ?? 'initial context'})`,
+        lines.join('\n\n')
+      )
+    );
+  }
+
   const snippet = buildQuickStartSnippet(state, endpointBase);
   if (snippet) {
     root.appendChild(createCopySnippetBox('Quick Start: DotVault.Client Environment Variables', snippet));

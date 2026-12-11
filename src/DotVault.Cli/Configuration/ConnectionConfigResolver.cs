@@ -7,6 +7,7 @@ public sealed class ConnectionConfigResolver
     public const string ProfileEnvVar = "DOTVAULT_CLI_PROFILE";
     public const string EndpointEnvVar = "DOTVAULT_CLI_ENDPOINT_URL";
     public const string AccessTokenEnvVar = "DOTVAULT_CLI_ACCESS_TOKEN";
+    public const string AuthHeaderEnvVar = "DOTVAULT_CLI_AUTH_HEADER";
     public const string TokenUrlEnvVar = "DOTVAULT_CLI_OAUTH_TOKEN_URL";
     public const string ClientIdEnvVar = "DOTVAULT_CLI_OAUTH_CLIENT_ID";
     public const string ClientSecretEnvVar = "DOTVAULT_CLI_OAUTH_CLIENT_SECRET";
@@ -51,8 +52,16 @@ public sealed class ConnectionConfigResolver
         if (endpoint.IsFailure)
             return endpoint.Error;
 
-        var accessToken = FirstNonEmpty(overrides.AccessToken, _getEnv(AccessTokenEnvVar));
-        var oauth = ResolveOAuthFields(accessToken, selected.Value.Entry);
+        var authHeader = CliInputNormalizer.NormalizeAuthHeaderName(
+            FirstNonEmpty(overrides.AuthHeader, _getEnv(AuthHeaderEnvVar), selected.Value.Entry?.AuthHeader));
+        if (authHeader.IsFailure)
+            return authHeader.Error;
+
+        var accessToken = ResolveAccessToken(overrides.AccessToken, selected.Value.Entry);
+        if (accessToken.IsFailure)
+            return accessToken.Error;
+
+        var oauth = ResolveOAuthFields(accessToken.Value, selected.Value.Entry);
         if (oauth.IsFailure)
             return oauth.Error;
 
@@ -61,11 +70,25 @@ public sealed class ConnectionConfigResolver
             selected.Value.Name,
             source,
             endpoint.Value,
-            accessToken,
+            accessToken.Value,
             oauth.Value.TokenUrl,
             oauth.Value.ClientId,
             oauth.Value.ClientSecret,
-            oauth.Value.Scopes);
+            oauth.Value.Scopes,
+            authHeader.Value);
+    }
+
+    private Result<string?> ResolveAccessToken(string? overrideToken, CliProfileEntry? profile)
+    {
+        var direct = FirstNonEmpty(overrideToken, _getEnv(AccessTokenEnvVar));
+        if (direct is not null)
+            return direct;
+
+        if (string.IsNullOrEmpty(profile?.ProtectedBearerToken))
+            return (string?)null;
+
+        var decrypted = RestrictedFileStore.UnprotectSecret(profile.ProtectedBearerToken);
+        return decrypted.IsSuccess ? (string?)decrypted.Value : decrypted.Error;
     }
 
     private (string? Name, string Source, bool Explicit) PickProfileName(string? explicitFlag, string? defaultProfile)

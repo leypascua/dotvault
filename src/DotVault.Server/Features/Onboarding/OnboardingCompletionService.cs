@@ -90,9 +90,12 @@ public sealed class OnboardingCompletionService(
         if (writeResult.IsFailure)
             return writeResult.Error;
 
+        var tokens = seedResult.Value;
         return new CompleteOnboardingResponse(
             true, bootstrapContext.EnvironmentName, envFilePath, input.AdminClient.ClientId, true,
-            input.InitialContext?.Name.Value, input.InitialContext?.Clients.Count ?? 0, steps);
+            input.InitialContext?.Name.Value, input.InitialContext?.Clients.Count ?? 0, steps,
+            input.EnvDocument.AuthMode, input.EnvDocument.AuthRequestHeader,
+            tokens.AdminToken?.Token, tokens.AdminToken?.ExpiresAtUtc, tokens.ContextTokens);
     }
 
     private Result WriteEnvAndFinalize(string envFilePath, OnboardingEnvDocument envDoc, List<OnboardingExecutionStep> steps)
@@ -112,7 +115,7 @@ public sealed class OnboardingCompletionService(
         return Result.Success();
     }
 
-    private async Task<Result> PrepareAndSeedDatabaseAsync(
+    private async Task<Result<SeededBearerTokens>> PrepareAndSeedDatabaseAsync(
         ValidatedOnboardingInput input,
         List<OnboardingExecutionStep> steps,
         CancellationToken ct)
@@ -128,28 +131,45 @@ public sealed class OnboardingCompletionService(
 
         await using var db = dbResult.Value;
         var now = clock.GetUtcNow().ToUniversalTime();
-        await db.UpsertAdminClientAsync(
+        var admin = await db.UpsertAdminClientAsync(
             input.AdminClient.ClientId, input.AdminClient.AllowedIpRanges, input.AdminClient.Description, now, ct);
 
-        if (input.InitialContext is not null)
-            await SeedInitialContextAsync(db, input.InitialContext, now, ct);
+        var isBearer = string.Equals(input.EnvDocument.AuthMode, AuthOptions.ModeBearer, StringComparison.OrdinalIgnoreCase);
+        var adminToken = isBearer
+            ? BearerTokenService.IssueInitialToken(admin, BearerTokenKind.Admin, input.EnvDocument.BearerDefaultTokenLifetimeDays, now)
+            : null;
+        var contextTokens = input.InitialContext is not null
+            ? await SeedInitialContextAsync(db, input.InitialContext, isBearer, input.EnvDocument.BearerDefaultTokenLifetimeDays, now, ct)
+            : null;
 
         await db.SaveChangesAsync(ct);
         steps.Add(BuildSeedStep(input));
-        return Result.Success();
+        return new SeededBearerTokens(adminToken, contextTokens);
     }
 
-    private static async Task SeedInitialContextAsync(
+    private static async Task<IReadOnlyList<OnboardingIssuedTokenDto>?> SeedInitialContextAsync(
         DotVaultDbContext db,
         ValidatedInitialContext initial,
+        bool issueBearerTokens,
+        int lifetimeDays,
         DateTimeOffset now,
         CancellationToken ct)
     {
         var context = await db.UpsertContextAsync(
             initial.Name.Value, initial.Name.Normalized, initial.Description, now, ct);
 
+        var issued = issueBearerTokens ? new List<OnboardingIssuedTokenDto>(initial.Clients.Count) : null;
         foreach (var client in initial.Clients)
-            await db.UpsertContextClientAsync(context.Id, client.ClientId, client.AllowedIpRanges, now, ct);
+        {
+            var outcome = await db.UpsertContextClientAsync(context.Id, client.ClientId, client.AllowedIpRanges, now, ct);
+            if (issueBearerTokens)
+            {
+                var token = BearerTokenService.IssueInitialToken(outcome.Client, BearerTokenKind.Context, lifetimeDays, now);
+                issued!.Add(new OnboardingIssuedTokenDto(outcome.Client.OAuthClientId, token.Token, token.ExpiresAtUtc));
+            }
+        }
+
+        return issued;
     }
 
     private static OnboardingExecutionStep BuildSeedStep(ValidatedOnboardingInput input)
@@ -210,28 +230,72 @@ public sealed class OnboardingCompletionService(
     private Result<ValidatedOnboardingInput> ValidateRequest(CompleteOnboardingRequest request)
     {
         var db = ValidateDatabaseInput(request.Database);
-        if (db.IsFailure)
-            return db.Error;
+        if (db.IsFailure) return db.Error;
 
-        var oauth = ValidateOAuth(request.OAuth);
-        if (oauth.IsFailure)
-            return oauth.Error;
+        var auth = ValidateAuthInput(request);
+        if (auth.IsFailure) return auth.Error;
 
         var admin = AdminClientHandlers.ValidateInput(
             request.AdminClient.ClientId, request.AdminClient.AllowedIpRanges, request.AdminClient.Description);
-        if (admin.IsFailure)
-            return admin.Error;
+        if (admin.IsFailure) return admin.Error;
 
         var advanced = ValidateAdvanced(request.Advanced ?? new OnboardingAdvancedInput());
-        if (advanced.IsFailure)
-            return advanced.Error;
+        if (advanced.IsFailure) return advanced.Error;
 
         var initialContext = ValidateInitialContext(request.InitialContext);
-        if (initialContext.IsFailure)
-            return initialContext.Error;
+        if (initialContext.IsFailure) return initialContext.Error;
 
-        var doc = BuildEnvDocument(db.Value.Provider, db.Value.ConnectionString, oauth.Value, advanced.Value);
+        var doc = BuildEnvDocument(db.Value.Provider, db.Value.ConnectionString, auth.Value, advanced.Value);
         return new ValidatedOnboardingInput(doc, admin.Value, initialContext.Value);
+    }
+
+    private static Result<ValidatedAuth> ValidateAuthInput(CompleteOnboardingRequest request)
+    {
+        var mode = NormalizeAuthMode(request.AuthMode);
+        if (mode.IsFailure) return mode.Error;
+
+        var header = AuthHeaderExtractor.ValidateHeaderName(request.AuthRequestHeader);
+        if (header.IsFailure) return header.Error;
+
+        if (string.Equals(mode.Value, AuthOptions.ModeBearer, StringComparison.OrdinalIgnoreCase))
+        {
+            var bearer = ValidateBearer(request.Bearer ?? new OnboardingBearerInput());
+            return bearer.IsFailure
+                ? bearer.Error
+                : new ValidatedAuth(mode.Value, header.Value, EmptyOAuth, bearer.Value);
+        }
+
+        if (request.OAuth is null)
+            return Error.Validation("OAuthRequired", "OAuth configuration is required when AuthMode is 'OAuth'.");
+
+        var oauth = ValidateOAuth(request.OAuth);
+        return oauth.IsFailure
+            ? oauth.Error
+            : new ValidatedAuth(mode.Value, header.Value, oauth.Value, DefaultBearer);
+    }
+
+    private static Result<string> NormalizeAuthMode(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw) || string.Equals(raw.Trim(), AuthOptions.ModeOAuth, StringComparison.OrdinalIgnoreCase))
+            return AuthOptions.ModeOAuth;
+
+        return string.Equals(raw.Trim(), AuthOptions.ModeBearer, StringComparison.OrdinalIgnoreCase)
+            ? AuthOptions.ModeBearer
+            : Error.Validation("InvalidAuthMode", "AuthMode must be 'OAuth' or 'Bearer'.");
+    }
+
+    private static Result<ValidatedBearer> ValidateBearer(OnboardingBearerInput input)
+    {
+        if (input.MaxTokenLifetimeDays is < 1 or > 3650)
+            return Error.Validation("InvalidMaxTokenLifetime", "MaxTokenLifetimeDays must be between 1 and 3650.");
+
+        if (input.DefaultTokenLifetimeDays < 1 || input.DefaultTokenLifetimeDays > input.MaxTokenLifetimeDays)
+            return Error.Validation("InvalidDefaultTokenLifetime", "DefaultTokenLifetimeDays must be between 1 and MaxTokenLifetimeDays.");
+
+        if (input.DefaultRotationGraceMinutes is < 0 or > 43200)
+            return Error.Validation("InvalidRotationGrace", "DefaultRotationGraceMinutes must be between 0 and 43200.");
+
+        return new ValidatedBearer(input.DefaultTokenLifetimeDays, input.MaxTokenLifetimeDays, input.DefaultRotationGraceMinutes, input.AllowSelfRotation);
     }
 
     private Result<(string Provider, string ConnectionString)> ValidateDatabaseInput(OnboardingDatabaseInput db)
@@ -380,26 +444,35 @@ public sealed class OnboardingCompletionService(
     private OnboardingEnvDocument BuildEnvDocument(
         string provider,
         string connectionString,
-        ValidatedOAuth oauth,
+        ValidatedAuth auth,
         ValidatedAdvanced adv) =>
         new(
             bootstrapContext.EnvironmentName,
             provider,
             connectionString,
-            oauth.MetadataAddress,
-            oauth.Issuer,
-            oauth.Audience,
-            oauth.RolesClaim,
-            oauth.AdminRole,
-            oauth.ClientIdClaim,
-            oauth.RequireHttpsMetadata,
+            auth.OAuth.MetadataAddress,
+            auth.OAuth.Issuer,
+            auth.OAuth.Audience,
+            auth.OAuth.RolesClaim,
+            auth.OAuth.AdminRole,
+            auth.OAuth.ClientIdClaim,
+            auth.OAuth.RequireHttpsMetadata,
             adv.CacheSecretTtlMinutes,
             adv.KmsKekLifetimeDays,
             adv.KmsPath,
             adv.ForwardedHeadersEnabled,
             adv.KnownProxies,
             adv.KnownNetworks,
-            adv.PathBase);
+            adv.PathBase,
+            auth.Mode,
+            auth.RequestHeader,
+            auth.Bearer.DefaultTokenLifetimeDays,
+            auth.Bearer.MaxTokenLifetimeDays,
+            auth.Bearer.DefaultRotationGraceMinutes,
+            auth.Bearer.AllowSelfRotation);
+
+    private static readonly ValidatedOAuth EmptyOAuth = new(string.Empty, string.Empty, "dotvault-server", "roles", "dotvault.Admin", string.Empty, true);
+    private static readonly ValidatedBearer DefaultBearer = new(90, 365, 60, true);
 
     private static Result<string> RequireNonEmpty(string? raw, string code, string message)
     {
@@ -409,6 +482,22 @@ public sealed class OnboardingCompletionService(
 
     private static string DefaultOrTrim(string? raw, string fallback) =>
         string.IsNullOrWhiteSpace(raw) ? fallback : raw.Trim();
+
+    private sealed record ValidatedBearer(
+        int DefaultTokenLifetimeDays,
+        int MaxTokenLifetimeDays,
+        int DefaultRotationGraceMinutes,
+        bool AllowSelfRotation);
+
+    private sealed record ValidatedAuth(
+        string Mode,
+        string? RequestHeader,
+        ValidatedOAuth OAuth,
+        ValidatedBearer Bearer);
+
+    private sealed record SeededBearerTokens(
+        IssuedBearerToken? AdminToken,
+        IReadOnlyList<OnboardingIssuedTokenDto>? ContextTokens);
 
     private sealed record ValidatedOAuth(
         string MetadataAddress,

@@ -1,6 +1,8 @@
 using DotVault.Server.Auth;
+using DotVault.Server.Configuration;
 using DotVault.Server.Data.Persistence;
 using DotVault.Server.Http;
+using Microsoft.Extensions.Options;
 
 namespace DotVault.Server.Features.Clients;
 
@@ -11,9 +13,18 @@ public static class ClientEndpoints
         var group = app.MapGroup("/api/v1/contexts/{context}/clients")
             .RequireAuthorization(OAuthSetup.AdminPolicyName);
 
-        group.MapPost("/", async (string context, UpsertClientRequest req, HttpContext httpContext, DotVaultDbContext db, TimeProvider clock, CancellationToken ct) =>
+        group.MapPost("/", async (
+            string context,
+            UpsertClientRequest req,
+            HttpContext httpContext,
+            IOptions<DotVaultServerOptions> serverOptions,
+            DotVaultDbContext db,
+            TimeProvider clock,
+            ILoggerFactory loggerFactory,
+            CancellationToken ct) =>
         {
-            var result = await ClientHandlers.UpsertClientAsync(context, req, db, clock, ct);
+            var result = await ClientHandlers.UpsertClientAsync(
+                context, req, serverOptions.Value.Auth, db, clock, loggerFactory.CreateLogger("DotVault.Server.Clients"), ct);
             if (result.IsFailure)
                 return result.Error.ToProblemResult();
 
@@ -24,6 +35,19 @@ public static class ClientEndpoints
                     dto)
                 : Results.Ok(dto);
         });
+
+        group.MapPost("/{clientId}/rotate-token", async (
+            string context,
+            string clientId,
+            RotateClientTokenRequest? req,
+            IOptions<DotVaultServerOptions> serverOptions,
+            DotVaultDbContext db,
+            TimeProvider clock,
+            ILoggerFactory loggerFactory,
+            CancellationToken ct) =>
+            (await ClientHandlers.RotateTokenAsync(
+                context, clientId, req, serverOptions.Value.Auth, db, clock,
+                loggerFactory.CreateLogger("DotVault.Server.Clients"), ct)).ToHttpResult());
 
         group.MapGet("/", async (string context, DotVaultDbContext db, CancellationToken ct) =>
             (await ClientHandlers.ListClientsAsync(context, db, ct)).ToHttpResult());

@@ -7,6 +7,7 @@ using DotVault.Server.Configuration;
 using DotVault.Server.Crypto;
 using DotVault.Server.Data.Persistence;
 using DotVault.Server.Features.AdminClients;
+using DotVault.Server.Features.Auth;
 using DotVault.Server.Features.Clients;
 using DotVault.Server.Features.Contexts;
 using DotVault.Server.Features.Onboarding;
@@ -54,7 +55,7 @@ static WebApplication BuildNormalApp(WebApplicationBuilder builder, string confi
         .AddDotVaultOptions(builder.Configuration, bootstrapContext)
         .AddDotVaultPersistence(builder.Configuration)
         .AddDotVaultKeyManagement(builder.Configuration)
-        .AddDotVaultAuth()
+        .AddDotVaultAuth(builder.Configuration)
         .AddMemoryCache()
         .AddSingleton<SecretMemoryCache>()
         .AddSingleton<ServerTransportKeyRing>()
@@ -70,6 +71,7 @@ static WebApplication BuildNormalApp(WebApplicationBuilder builder, string confi
     app.UseAuthorization();
 
     app.MapGet("/health", () => Results.Ok(new { status = "Healthy" })).AllowAnonymous();
+    app.MapAuthEndpoints();
     app.MapContextEndpoints();
     app.MapClientEndpoints();
     app.MapAdminClientEndpoints();

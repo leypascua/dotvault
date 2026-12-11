@@ -51,7 +51,7 @@ public static class ContextHandlers
         if (entity is null)
             return Error.NotFound("ContextNotFound", $"Context '{normalized.Value.Value}' was not found.");
 
-        var clients = entity.Clients.Select(ClientHandlers.ToDto).ToList();
+        var clients = entity.Clients.Select(c => ClientHandlers.ToDto(c)).ToList();
         return new ContextDetailDto(entity.Id, entity.Name, entity.Description, entity.CreatedAtUtc, entity.UpdatedAtUtc, clients);
     }
 

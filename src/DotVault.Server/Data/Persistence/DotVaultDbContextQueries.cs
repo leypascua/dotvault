@@ -37,6 +37,19 @@ public static class DotVaultDbContextQueries
         db.ContextClients.AsNoTracking()
             .FirstOrDefaultAsync(x => x.ContextId == contextId && x.OAuthClientId == oauthClientId, ct);
 
+    public static Task<ContextClient?> FindContextClientByTokenIdAsync(
+        this DotVaultDbContext db,
+        string tokenId,
+        CancellationToken ct = default) =>
+        db.ContextClients.AsNoTracking()
+            .FirstOrDefaultAsync(x => x.TokenId == tokenId || x.PreviousTokenId == tokenId, ct);
+
+    public static Task<ContextClient?> FindContextClientByIdForUpdateAsync(
+        this DotVaultDbContext db,
+        Guid id,
+        CancellationToken ct = default) =>
+        db.ContextClients.FirstOrDefaultAsync(x => x.Id == id, ct);
+
     public static Task<List<ContextClient>> ListContextClientsAsync(
         this DotVaultDbContext db,
         Guid contextId,
@@ -52,6 +65,19 @@ public static class DotVaultDbContextQueries
         CancellationToken ct = default) =>
         db.AdminClients.AsNoTracking()
             .FirstOrDefaultAsync(x => x.OAuthClientId == oauthClientId, ct);
+
+    public static Task<AdminClient?> FindAdminClientByTokenIdAsync(
+        this DotVaultDbContext db,
+        string tokenId,
+        CancellationToken ct = default) =>
+        db.AdminClients.AsNoTracking()
+            .FirstOrDefaultAsync(x => x.TokenId == tokenId || x.PreviousTokenId == tokenId, ct);
+
+    public static Task<AdminClient?> FindAdminClientByIdForUpdateAsync(
+        this DotVaultDbContext db,
+        Guid id,
+        CancellationToken ct = default) =>
+        db.AdminClients.FirstOrDefaultAsync(x => x.Id == id, ct);
 
     public static Task<List<AdminClient>> ListAdminClientsAsync(
         this DotVaultDbContext db,

@@ -9,7 +9,8 @@ public static class ServerCliHost
     {
         "prepare",
         "install",
-        "database"
+        "database",
+        "admin-token"
     };
 
     private static readonly ConsoleApplicationOptions CliOptions = new()
@@ -17,7 +18,8 @@ public static class ServerCliHost
         RootDescription = "DotVault Server administration and environment initialization CLI",
         CommandGroupDescriptions = new Dictionary<string, string>(StringComparer.Ordinal)
         {
-            ["database"] = "Database schema migration commands"
+            ["database"] = "Database schema migration commands",
+            ["admin-token"] = "Emergency AdminClient bearer token recovery commands"
         }
     };
 

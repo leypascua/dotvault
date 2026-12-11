@@ -22,6 +22,14 @@ public static class ServerEnvVars
     public const string TransportKeyRotationHours = "DOTVAULT_SERVER_TRANSPORT_KEY_ROTATION_HOURS";
     public const string TransportKeyGraceMinutes = "DOTVAULT_SERVER_TRANSPORT_KEY_GRACE_MINUTES";
 
+    public const string AuthMode = "DOTVAULT_SERVER_AUTH_MODE";
+    public const string AuthRequestHeader = "DOTVAULT_SERVER_AUTH_REQUEST_HEADER";
+
+    public const string BearerDefaultTokenLifetimeDays = "DOTVAULT_SERVER_BEARER_DEFAULT_TOKEN_LIFETIME_DAYS";
+    public const string BearerMaxTokenLifetimeDays = "DOTVAULT_SERVER_BEARER_MAX_TOKEN_LIFETIME_DAYS";
+    public const string BearerRotationGraceMinutes = "DOTVAULT_SERVER_BEARER_ROTATION_GRACE_MINUTES";
+    public const string BearerAllowSelfRotation = "DOTVAULT_SERVER_BEARER_ALLOW_SELF_ROTATION";
+
     public const string OAuthMetadataAddress = "DOTVAULT_SERVER_OAUTH_METADATA_ADDRESS";
     public const string OAuthIssuer = "DOTVAULT_SERVER_OAUTH_ISSUER";
     public const string OAuthAudience = "DOTVAULT_SERVER_OAUTH_AUDIENCE";

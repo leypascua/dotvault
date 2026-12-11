@@ -16,6 +16,21 @@ public static partial class CliInputNormalizer
     [GeneratedRegex("^[A-Za-z0-9._:-]+$", RegexOptions.CultureInvariant)]
     private static partial Regex KeyPattern();
 
+    [GeneratedRegex("^[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?$", RegexOptions.CultureInvariant)]
+    private static partial Regex HeaderNamePattern();
+
+    public static Result<string> NormalizeAuthHeaderName(string? raw)
+    {
+        var trimmed = raw?.Trim();
+        if (string.IsNullOrEmpty(trimmed))
+            return "Authorization";
+
+        if (trimmed.Length > 128 || !HeaderNamePattern().IsMatch(trimmed))
+            return CliError.Validation("InvalidAuthHeader", $"Auth header name '{trimmed}' must be 1-128 ASCII letters, digits, or hyphens.");
+
+        return trimmed;
+    }
+
     public static Result<string> NormalizeProfileName(string? raw) =>
         NormalizeIdentifier(raw, MaxProfileNameLength, "InvalidProfileName", "Profile name");
 

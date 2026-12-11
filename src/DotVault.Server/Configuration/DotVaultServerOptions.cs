@@ -41,8 +41,25 @@ public sealed class CacheOptions
 
 public sealed class AuthOptions
 {
+    public const string ModeOAuth = "OAuth";
+    public const string ModeBearer = "Bearer";
+
+    public string Mode { get; set; } = ModeOAuth;
+    public string? RequestHeader { get; set; }
     public OAuthOptions OAuth { get; set; } = new();
+    public BearerAuthOptions Bearer { get; set; } = new();
     public ForwardedHeadersConfig ForwardedHeaders { get; set; } = new();
+
+    public bool IsBearerMode => string.Equals(Mode, ModeBearer, StringComparison.OrdinalIgnoreCase);
+    public bool IsOAuthMode => string.Equals(Mode, ModeOAuth, StringComparison.OrdinalIgnoreCase);
+}
+
+public sealed class BearerAuthOptions
+{
+    public int DefaultTokenLifetimeDays { get; set; } = 90;
+    public int MaxTokenLifetimeDays { get; set; } = 365;
+    public int DefaultRotationGraceMinutes { get; set; } = 60;
+    public bool AllowSelfRotation { get; set; } = true;
 }
 
 public sealed class OAuthOptions
@@ -80,7 +97,7 @@ public sealed class DotVaultServerOptionsValidator(IConfiguration configuration)
         ValidatePathBase(options.PathBase, failures);
         ValidateDatabase(options.Database, failures);
         ValidateCache(options.Cache, failures);
-        ValidateOAuth(options.Auth.OAuth, failures);
+        ValidateAuth(options.Auth, failures);
         ValidateKeyManagement(options.KeyManagement, failures);
         ValidateTransportEncryption(options.TransportEncryption, failures);
         return failures.Count == 0 ? ValidateOptionsResult.Success : ValidateOptionsResult.Fail(failures);
@@ -109,6 +126,21 @@ public sealed class DotVaultServerOptionsValidator(IConfiguration configuration)
             failures.Add("DotVault:Server:Cache:SecretTtlMinutes must be between 1 and 1440.");
     }
 
+    private static void ValidateAuth(AuthOptions auth, List<string> failures)
+    {
+        if (!auth.IsOAuthMode && !auth.IsBearerMode)
+            failures.Add("DotVault:Server:Auth:Mode must be 'OAuth' or 'Bearer'.");
+
+        var headerCheck = DotVault.Server.Auth.AuthHeaderExtractor.ValidateHeaderName(auth.RequestHeader);
+        if (headerCheck.IsFailure)
+            failures.Add($"DotVault:Server:Auth:RequestHeader is invalid: {headerCheck.Error.Message}");
+
+        if (auth.IsOAuthMode)
+            ValidateOAuth(auth.OAuth, failures);
+        else if (auth.IsBearerMode)
+            ValidateBearer(auth.Bearer, failures);
+    }
+
     private static void ValidateOAuth(OAuthOptions oauth, List<string> failures)
     {
         RequireNonEmpty(oauth.MetadataAddress, "DotVault:Server:Auth:OAuth:MetadataAddress", failures);
@@ -116,6 +148,18 @@ public sealed class DotVaultServerOptionsValidator(IConfiguration configuration)
         RequireNonEmpty(oauth.Audience, "DotVault:Server:Auth:OAuth:Audience", failures);
         RequireNonEmpty(oauth.RolesClaim, "DotVault:Server:Auth:OAuth:RolesClaim", failures);
         RequireNonEmpty(oauth.AdminRole, "DotVault:Server:Auth:OAuth:AdminRole", failures);
+    }
+
+    private static void ValidateBearer(BearerAuthOptions bearer, List<string> failures)
+    {
+        if (bearer.MaxTokenLifetimeDays is < 1 or > 3650)
+            failures.Add("DotVault:Server:Auth:Bearer:MaxTokenLifetimeDays must be between 1 and 3650.");
+
+        if (bearer.DefaultTokenLifetimeDays < 1 || bearer.DefaultTokenLifetimeDays > bearer.MaxTokenLifetimeDays)
+            failures.Add("DotVault:Server:Auth:Bearer:DefaultTokenLifetimeDays must be between 1 and MaxTokenLifetimeDays.");
+
+        if (bearer.DefaultRotationGraceMinutes is < 0 or > 43200)
+            failures.Add("DotVault:Server:Auth:Bearer:DefaultRotationGraceMinutes must be between 0 and 43200 (30 days).");
     }
 
     private static void ValidateKeyManagement(KeyManagementOptions kms, List<string> failures)

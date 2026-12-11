@@ -15,9 +15,10 @@ public static class CliHost
         {
             ["profile"] = "Manage and switch named DotVault server instances (multi-server profiles)",
             ["context"] = "Create, inspect, list, and delete DotVault contexts",
-            ["clients"] = "Manage per-context runtime OAuth clients and IP/CIDR allowlists",
+            ["clients"] = "Manage per-context runtime clients, IP/CIDR allowlists, and bearer token rotation",
+            ["admin-clients"] = "Manage global AdminClients, IP/CIDR allowlists, and admin bearer token rotation",
             ["secrets"] = "Push encrypted secrets to DotVault Server",
-            ["env"] = "Prepare .env templates and export DV_{CTX}_{ENV}_CONF for DotVault.Client applications"
+            ["env"] = "Prepare .env templates, generate master keys, rotate bearer tokens, and export DV_{CTX}_{ENV}_CONF"
         }
     };
 

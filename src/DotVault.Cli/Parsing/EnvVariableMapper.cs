@@ -15,6 +15,8 @@ public static class EnvVariableMapper
     private static readonly HashSet<string> CanonicalKeys = new(StringComparer.OrdinalIgnoreCase)
     {
         "ENDPOINT_URL",
+        "AUTH_HEADER",
+        "AUTH_BEARER_TOKEN",
         "OAUTH_TOKEN_URL",
         "OAUTH_CLIENT_ID",
         "OAUTH_CLIENT_SECRET",
@@ -28,11 +30,37 @@ public static class EnvVariableMapper
     public static string BuildDefaultTemplateFileName(string context, string environment) =>
         $"{context.Trim().ToLowerInvariant()}-{environment.Trim().ToLowerInvariant()}.env";
 
+    public static string BuildDefaultClientTokenFileName(string clientId)
+    {
+        var safe = new string(clientId.Trim().Select(ch => char.IsLetterOrDigit(ch) || ch is '.' or '_' or '-' ? ch : '_').ToArray());
+        return $"{safe}.env";
+    }
+
+    public static string BuildBearerClientEnvContent(
+        string context,
+        string clientId,
+        string endpointUrl,
+        string? authHeader,
+        string bearerToken,
+        DateTimeOffset expiresAtUtc)
+    {
+        var sb = new StringBuilder();
+        sb.AppendLine($"# DotVault.Client bearer-token configuration for context '{context}' (client '{clientId}')");
+        sb.AppendLine($"# Token expires (UTC): {expiresAtUtc.ToUniversalTime():O}");
+        sb.AppendLine($"# Apply (encrypted): dotvault env apply --context {context} --env <Environment> --source <this-file> --encrypt-output <dest-dir> --scope Machine --delete-source");
+        sb.AppendLine();
+        sb.AppendLine($"ENDPOINT_URL={endpointUrl}");
+        if (!string.IsNullOrWhiteSpace(authHeader) && !string.Equals(authHeader, "Authorization", StringComparison.OrdinalIgnoreCase))
+            sb.AppendLine($"AUTH_HEADER={authHeader}");
+        sb.AppendLine($"AUTH_BEARER_TOKEN={bearerToken}");
+        return sb.ToString();
+    }
+
     public static bool IsLocalSecretsEligible(string environment) =>
         string.Equals(environment, "Local", StringComparison.OrdinalIgnoreCase) ||
         string.Equals(environment, "Development", StringComparison.OrdinalIgnoreCase);
 
-    public static string BuildPrepTemplate(string context, string environment, string? endpointUrl, string? tokenUrl)
+    public static string BuildPrepTemplate(string context, string environment, string? endpointUrl, string? tokenUrl, string? authHeader = null)
     {
         var confVar = BuildConfVariableName(context, environment);
         var sb = new StringBuilder();
@@ -42,6 +70,12 @@ public static class EnvVariableMapper
         sb.AppendLine($"# Apply (plaintext): dotvault env apply --context {context} --env {environment} --source <this-file> --scope User");
         sb.AppendLine();
         sb.AppendLine($"ENDPOINT_URL={endpointUrl ?? "https://dotvault.dev.example"}");
+        if (!string.IsNullOrWhiteSpace(authHeader) && !string.Equals(authHeader, "Authorization", StringComparison.OrdinalIgnoreCase))
+            sb.AppendLine($"AUTH_HEADER={authHeader}");
+        else
+            sb.AppendLine("# AUTH_HEADER=X-DOTVAULT-Authorization");
+        sb.AppendLine("# For Bearer auth mode, set AUTH_BEARER_TOKEN (and remove OAUTH_* lines):");
+        sb.AppendLine("# AUTH_BEARER_TOKEN=<dotvault-bearer-token>");
         sb.AppendLine($"OAUTH_TOKEN_URL={tokenUrl ?? "https://dotvault.dev.example/auth/token"}");
         sb.AppendLine("OAUTH_CLIENT_ID=<context-oauth-client-id>");
         sb.AppendLine("OAUTH_CLIENT_SECRET=<context-oauth-client-secret>");

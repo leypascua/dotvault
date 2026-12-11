@@ -8,7 +8,10 @@ internal sealed record ResolvedEnvironmentConfig(
     string? TokenUrl,
     string? ClientId,
     string? ClientSecret,
-    string? Scope);
+    string? Scope,
+    string? AuthBearerToken = null,
+    string? AuthBearerTokenConfPath = null,
+    string? AuthHeaderName = null);
 
 internal static class EnvironmentConfigResolver
 {
@@ -57,30 +60,57 @@ internal static class EnvironmentConfigResolver
         var reader = getEnv ?? Environment.GetEnvironmentVariable;
         var effectiveEnv = ResolveEffectiveEnvironment(explicitEnvironment, reader);
         var remoteEnv = string.IsNullOrEmpty(effectiveEnv) ? DefaultRemoteEnvironment : effectiveEnv;
-        var confValues = LoadConfValues(context, remoteEnv, reader);
+        var (confPath, confValues) = LoadConfValues(context, remoteEnv, reader);
         var localSecrets = ResolveLocalSecrets(context, effectiveEnv, remoteEnv, confValues, reader);
 
         var endpoint = ResolveSetting(context, remoteEnv, "ENDPOINT_URL", includeEnvDefault: true, confValues, reader);
         var tokenUrl = ResolveSetting(context, remoteEnv, "OAUTH_TOKEN_URL", includeEnvDefault: true, confValues, reader);
         var (clientId, clientSecret) = ResolveClientCredentials(context, remoteEnv, confValues, reader);
         var scope = ResolveSetting(context, remoteEnv, "OAUTH_SCOPES", includeEnvDefault: true, confValues, reader);
+        var (bearerToken, fromConf) = ResolveBearerToken(context, remoteEnv, confValues, reader);
+        var authHeader = ResolveSetting(context, remoteEnv, "AUTH_HEADER", includeEnvDefault: true, confValues, reader);
 
         return new ResolvedEnvironmentConfig(
-            effectiveEnv, remoteEnv, localSecrets, endpoint, tokenUrl, clientId, clientSecret, scope);
+            effectiveEnv, remoteEnv, localSecrets, endpoint, tokenUrl, clientId, clientSecret, scope,
+            bearerToken, fromConf ? confPath : null, authHeader);
     }
 
-    private static IReadOnlyDictionary<string, string>? LoadConfValues(
+    private static (string? ConfPath, IReadOnlyDictionary<string, string>? Values) LoadConfValues(
         string? context,
         string remoteEnv,
         Func<string, string?> reader)
     {
         if (string.IsNullOrWhiteSpace(context))
-            return null;
+            return (null, null);
 
         var confPath = LookupContextAndEnv(context!, remoteEnv, "CONF", reader);
         return confPath is null
-            ? null
-            : EnvConfFileLoader.Load(confPath, context!, remoteEnv, reader).GetValueOrThrow();
+            ? (null, null)
+            : (confPath, EnvConfFileLoader.Load(confPath, context!, remoteEnv, reader).GetValueOrThrow());
+    }
+
+    private static (string? Token, bool FromConf) ResolveBearerToken(
+        string? context,
+        string environment,
+        IReadOnlyDictionary<string, string>? confValues,
+        Func<string, string?> reader)
+    {
+        if (!string.IsNullOrWhiteSpace(context))
+        {
+            var directEnv = LookupContextAndEnv(context!, environment, "AUTH_BEARER_TOKEN", reader);
+            if (directEnv is not null)
+                return (directEnv, false);
+
+            var fromConf = LookupConfValue(confValues, "AUTH_BEARER_TOKEN");
+            if (fromConf is not null)
+                return (fromConf, true);
+
+            var contextWide = LookupContextOnly(context!, "AUTH_BEARER_TOKEN", reader);
+            if (contextWide is not null)
+                return (contextWide, false);
+        }
+
+        return (LookupEnvOnly(environment, "AUTH_BEARER_TOKEN", reader), false);
     }
 
     private static string? ResolveLocalSecrets(

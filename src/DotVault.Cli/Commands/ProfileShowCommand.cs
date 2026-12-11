@@ -36,6 +36,7 @@ public sealed class ProfileShowCommand(ConnectionConfigResolver resolver) : ICon
         bool asJson)
     {
         var secretStatus = ProfileListCommand.DescribeSecretStatus(entry.ProtectedClientSecret);
+        var bearerStatus = ProfileListCommand.DescribeSecretStatus(entry.ProtectedBearerToken);
         if (asJson)
         {
             OutputFormatter.WriteJson(output, new
@@ -43,6 +44,8 @@ public sealed class ProfileShowCommand(ConnectionConfigResolver resolver) : ICon
                 name,
                 selectionSource = source,
                 endpointUrl = entry.EndpointUrl,
+                authHeader = entry.AuthHeader ?? "Authorization",
+                bearerTokenStatus = bearerStatus,
                 tokenUrl = entry.TokenUrl,
                 clientId = entry.ClientId,
                 secretStatus,
@@ -55,6 +58,8 @@ public sealed class ProfileShowCommand(ConnectionConfigResolver resolver) : ICon
 
         output.WriteLine("Profile:      {0} (selected via {1})", name, source);
         output.WriteLine("Endpoint:     {0}", entry.EndpointUrl);
+        output.WriteLine("Auth Header:  {0}", entry.AuthHeader ?? "Authorization");
+        output.WriteLine("Bearer Token: {0}", bearerStatus);
         output.WriteLine("Token URL:    {0}", entry.TokenUrl ?? "(unset)");
         output.WriteLine("Client ID:    {0}", entry.ClientId ?? "(unset)");
         output.WriteLine("Secret:       {0}", secretStatus);

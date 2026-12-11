@@ -40,19 +40,19 @@ public sealed class EnvPrepCommand(ConnectionConfigResolver configResolver) : IC
 
         var outputPath = ResolveOutputPath(options.Output, context.Value, environment.Value);
         var template = EnvVariableMapper.BuildPrepTemplate(
-            context.Value, environment.Value, profilePrefill.Value.EndpointUrl, profilePrefill.Value.TokenUrl);
+            context.Value, environment.Value, profilePrefill.Value.EndpointUrl, profilePrefill.Value.TokenUrl, profilePrefill.Value.AuthHeader);
 
         return WriteTemplate(outputPath, template, options.Force, context.Value, environment.Value, output);
     }
 
-    private Result<(string? EndpointUrl, string? TokenUrl)> ResolveProfilePrefill(string? explicitProfile)
+    private Result<(string? EndpointUrl, string? TokenUrl, string? AuthHeader)> ResolveProfilePrefill(string? explicitProfile)
     {
         var selected = configResolver.ResolveSelectedProfile(explicitProfile);
         if (selected.IsFailure)
             return selected.Error;
 
         var entry = selected.Value.Entry;
-        return (entry?.EndpointUrl, entry?.TokenUrl);
+        return (entry?.EndpointUrl, entry?.TokenUrl, entry?.AuthHeader);
     }
 
     private static string ResolveOutputPath(string? explicitOutput, string context, string environment)

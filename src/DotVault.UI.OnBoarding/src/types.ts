@@ -15,6 +15,8 @@ export interface OnboardingExecutionStep {
   detail: string;
 }
 
+export type AuthMode = 'OAuth' | 'Bearer';
+
 export interface OnboardingDefaults {
   databaseProvider: string;
   defaultSqliteConnectionString: string;
@@ -25,6 +27,11 @@ export interface OnboardingDefaults {
   oauthRequireHttpsMetadata: boolean;
   cacheSecretTtlMinutes: number;
   kmsKekLifetimeDays: number;
+  authMode?: AuthMode;
+  bearerDefaultTokenLifetimeDays?: number;
+  bearerMaxTokenLifetimeDays?: number;
+  bearerRotationGraceMinutes?: number;
+  bearerAllowSelfRotation?: boolean;
 }
 
 export interface OnboardingPreparationDefaults {
@@ -34,6 +41,8 @@ export interface OnboardingPreparationDefaults {
   kmsPath: string | null;
   pathBase: string | null;
   forwardedHeadersEnabled: boolean | null;
+  authMode?: AuthMode | null;
+  authRequestHeader?: string | null;
 }
 
 export interface OnboardingPreparation {
@@ -131,12 +140,28 @@ export interface OnboardingContextInput {
   clients: OnboardingContextClientInput[];
 }
 
+export interface OnboardingBearerPayload {
+  defaultTokenLifetimeDays: number;
+  maxTokenLifetimeDays: number;
+  defaultRotationGraceMinutes: number;
+  allowSelfRotation: boolean;
+}
+
+export interface OnboardingIssuedToken {
+  clientId: string;
+  bearerToken: string;
+  tokenExpiresAtUtc: string;
+}
+
 export interface CompleteOnboardingRequest {
+  authMode: AuthMode;
+  authRequestHeader: string | null;
   database: {
     provider: string;
     connectionString: string;
   };
-  oauth: OnboardingOAuthPayload;
+  oauth: OnboardingOAuthPayload | null;
+  bearer: OnboardingBearerPayload | null;
   adminClient: {
     clientId: string;
     allowedIpRanges: string;
@@ -165,6 +190,11 @@ export interface CompleteOnboardingResponse {
   initialContextName: string | null;
   initialContextClientCount: number;
   executedSteps: OnboardingExecutionStep[] | null;
+  authMode?: AuthMode;
+  authRequestHeader?: string | null;
+  adminBearerToken?: string | null;
+  adminBearerTokenExpiresAtUtc?: string | null;
+  initialContextClientTokens?: OnboardingIssuedToken[] | null;
 }
 
 export interface ApiErrorPayload {

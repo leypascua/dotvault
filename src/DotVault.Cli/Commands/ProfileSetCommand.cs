@@ -20,6 +20,14 @@ public sealed class ProfileSetCommand(CliProfileStore store, IConsolePrompt prom
             (value, opts) => opts.ClientSecret = value)
         .AddFlag("--client-secret-stdin", "Read OAuth2 client secret from standard input",
             (value, opts) => opts.ClientSecretStdin = value)
+        .AddOption("--bearer-token", "Built-in AdminClient bearer token (prefer --bearer-token-stdin or --bearer-token-file)",
+            (value, opts) => opts.BearerToken = value)
+        .AddFlag("--bearer-token-stdin", "Read built-in bearer token from standard input",
+            (value, opts) => opts.BearerTokenStdin = value)
+        .AddOption("--bearer-token-file", "Read built-in bearer token from a restricted file",
+            (value, opts) => opts.BearerTokenFile = value)
+        .AddOption("--auth-header", "Optional custom auth request header name (e.g. X-DOTVAULT-Authorization)",
+            (value, opts) => opts.AuthHeader = value)
         .AddOption("--scopes", "Optional space-delimited OAuth scopes",
             (value, opts) => opts.Scopes = value)
         .AddOption("--description|-d", "Optional human-readable description for this server instance",
@@ -60,11 +68,24 @@ public sealed class ProfileSetCommand(CliProfileStore store, IConsolePrompt prom
         var endpoint = ResolveEndpoint(options.Endpoint, existing?.EndpointUrl);
         if (endpoint.IsFailure) return endpoint.Error;
 
-        var tokenUrl = ResolveOptionalUrl(options.TokenUrl, existing?.TokenUrl, "OAuth token URL");
+        var authHeader = ResolveOptionalAuthHeader(options.AuthHeader, existing?.AuthHeader);
+        if (authHeader.IsFailure) return authHeader.Error;
+
+        var hasNewBearer = HasBearerInput(options);
+        var hasNewOAuth = HasOAuthInput(options);
+        if (hasNewBearer && hasNewOAuth)
+            return CliError.Validation("ConflictingProfileAuth", "Specify either OAuth options (--token-url/--client-id/--client-secret) or bearer token options (--bearer-token*), not both.");
+
+        var bearerToken = ResolveProtectedBearerToken(options, hasNewOAuth ? null : existing?.ProtectedBearerToken);
+        if (bearerToken.IsFailure) return bearerToken.Error;
+
+        var tokenUrl = hasNewBearer ? Result.Success<string?>(null) : ResolveOptionalUrl(options.TokenUrl, existing?.TokenUrl, "OAuth token URL");
         if (tokenUrl.IsFailure) return tokenUrl.Error;
 
-        var clientId = PickOrKeep(options.ClientId, existing?.ClientId);
-        var secret = ResolveProtectedSecret(options, existing?.ProtectedClientSecret, tokenUrl.Value, clientId);
+        var clientId = hasNewBearer ? null : PickOrKeep(options.ClientId, existing?.ClientId);
+        var secret = hasNewBearer
+            ? Result.Success<string?>(null)
+            : ResolveProtectedSecret(options, existing?.ProtectedClientSecret, tokenUrl.Value, clientId);
         if (secret.IsFailure) return secret.Error;
 
         return new CliProfileEntry
@@ -73,11 +94,61 @@ public sealed class ProfileSetCommand(CliProfileStore store, IConsolePrompt prom
             TokenUrl = tokenUrl.Value,
             ClientId = clientId,
             ProtectedClientSecret = secret.Value,
-            Scopes = PickOrKeep(options.Scopes, existing?.Scopes),
+            ProtectedBearerToken = bearerToken.Value,
+            AuthHeader = authHeader.Value,
+            Scopes = hasNewBearer ? null : PickOrKeep(options.Scopes, existing?.Scopes),
             Description = PickOrKeep(options.Description, existing?.Description),
             UpdatedAtUtc = clock.GetUtcNow().ToUniversalTime()
         };
     }
+
+    private Result<string?> ResolveProtectedBearerToken(ProfileSetOptions options, string? existingProtected)
+    {
+        if (options.BearerTokenStdin)
+        {
+            var fromStdIn = prompt.ReadLineFromStdIn();
+            return string.IsNullOrEmpty(fromStdIn)
+                ? CliError.Validation("EmptyBearerToken", "No bearer token was received from standard input.")
+                : RestrictedFileStore.ProtectSecret(fromStdIn);
+        }
+
+        if (!string.IsNullOrWhiteSpace(options.BearerTokenFile))
+            return ReadProtectedTokenFile(options.BearerTokenFile);
+
+        if (!string.IsNullOrWhiteSpace(options.BearerToken))
+            return RestrictedFileStore.ProtectSecret(options.BearerToken.Trim());
+
+        return existingProtected;
+    }
+
+    private static Result<string?> ReadProtectedTokenFile(string filePath)
+    {
+        var fullPath = Path.GetFullPath(filePath.Trim());
+        if (!File.Exists(fullPath))
+            return CliError.Io("BearerTokenFileNotFound", $"Bearer token file not found: '{fullPath}'.");
+
+        var content = File.ReadAllText(fullPath).Trim();
+        return string.IsNullOrEmpty(content)
+            ? CliError.Validation("EmptyBearerToken", $"Bearer token file '{fullPath}' is empty.")
+            : RestrictedFileStore.ProtectSecret(content);
+    }
+
+    private static Result<string?> ResolveOptionalAuthHeader(string? raw, string? existing)
+    {
+        var candidate = PickOrKeep(raw, existing);
+        if (candidate is null)
+            return (string?)null;
+
+        var normalized = CliInputNormalizer.NormalizeAuthHeaderName(candidate);
+        return normalized.IsSuccess ? (string?)normalized.Value : normalized.Error;
+    }
+
+    private static bool HasBearerInput(ProfileSetOptions options) =>
+        options.BearerTokenStdin || !string.IsNullOrWhiteSpace(options.BearerToken) || !string.IsNullOrWhiteSpace(options.BearerTokenFile);
+
+    private static bool HasOAuthInput(ProfileSetOptions options) =>
+        options.ClientSecretStdin || !string.IsNullOrWhiteSpace(options.TokenUrl) ||
+        !string.IsNullOrWhiteSpace(options.ClientId) || !string.IsNullOrWhiteSpace(options.ClientSecret);
 
     private Result<string?> ResolveProtectedSecret(
         ProfileSetOptions options,
@@ -143,8 +214,8 @@ public sealed class ProfileSetCommand(CliProfileStore store, IConsolePrompt prom
         var verb = existed ? "Updated" : "Created";
         var defaultNote = becameDefault ? " (active default)" : string.Empty;
         output.Success("{0} profile '{1}' -> {2}{3}", verb, name, entry.EndpointUrl, defaultNote);
-        if (entry.ProtectedClientSecret is not null && !OperatingSystem.IsWindows())
-            output.Warn("Client secret stored in 0600-restricted profiles file (Windows DPAPI is unavailable on this OS).");
+        if ((entry.ProtectedClientSecret is not null || entry.ProtectedBearerToken is not null) && !OperatingSystem.IsWindows())
+            output.Warn("Profile credential stored in 0600-restricted profiles file (Windows DPAPI is unavailable on this OS).");
     }
 
     private static string? PickOrKeep(string? candidate, string? fallback) =>
@@ -158,6 +229,10 @@ public sealed class ProfileSetCommand(CliProfileStore store, IConsolePrompt prom
         public string? ClientId { get; set; }
         public string? ClientSecret { get; set; }
         public bool ClientSecretStdin { get; set; }
+        public string? BearerToken { get; set; }
+        public bool BearerTokenStdin { get; set; }
+        public string? BearerTokenFile { get; set; }
+        public string? AuthHeader { get; set; }
         public string? Scopes { get; set; }
         public string? Description { get; set; }
         public bool SetDefault { get; set; }

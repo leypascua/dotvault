@@ -83,6 +83,56 @@ public sealed class DotVaultApiClient(HttpClient httpClient, OAuthTokenClient to
             config, HttpMethod.Delete,
             $"/api/v1/contexts/{Uri.EscapeDataString(contextName)}/clients/{Uri.EscapeDataString(clientId)}", ct);
 
+    public Task<Result<RotatedBearerTokenResponseDto>> RotateClientTokenAsync(
+        ResolvedConnectionConfig config,
+        string contextName,
+        string clientId,
+        RotateClientTokenRequestDto payload,
+        CancellationToken ct = default) =>
+        SendAuthenticatedJsonAsync<RotatedBearerTokenResponseDto>(
+            config, HttpMethod.Post,
+            $"/api/v1/contexts/{Uri.EscapeDataString(contextName)}/clients/{Uri.EscapeDataString(clientId)}/rotate-token",
+            payload, ct);
+
+    public Task<Result<AdminClientDto>> CreateAdminClientAsync(
+        ResolvedConnectionConfig config,
+        CreateAdminClientRequestDto payload,
+        CancellationToken ct = default) =>
+        SendAuthenticatedJsonAsync<AdminClientDto>(config, HttpMethod.Post, "/api/v1/admin-clients", payload, ct);
+
+    public Task<Result<AdminClientListResponseDto>> ListAdminClientsAsync(
+        ResolvedConnectionConfig config,
+        CancellationToken ct = default) =>
+        SendAuthenticatedJsonAsync<AdminClientListResponseDto>(config, HttpMethod.Get, "/api/v1/admin-clients", body: null, ct);
+
+    public Task<Result> DeleteAdminClientAsync(
+        ResolvedConnectionConfig config,
+        string clientId,
+        CancellationToken ct = default) =>
+        SendAuthenticatedNoContentAsync(
+            config, HttpMethod.Delete, $"/api/v1/admin-clients/{Uri.EscapeDataString(clientId)}", ct);
+
+    public Task<Result<RotatedBearerTokenResponseDto>> RotateAdminClientTokenAsync(
+        ResolvedConnectionConfig config,
+        string clientId,
+        RotateClientTokenRequestDto payload,
+        CancellationToken ct = default) =>
+        SendAuthenticatedJsonAsync<RotatedBearerTokenResponseDto>(
+            config, HttpMethod.Post, $"/api/v1/admin-clients/{Uri.EscapeDataString(clientId)}/rotate-token", payload, ct);
+
+    public async Task<Result<RotatedBearerTokenResponseDto>> SelfRotateTokenAsync(
+        string endpointUrl,
+        string bearerToken,
+        string? authHeader,
+        RotateClientTokenRequestDto payload,
+        CancellationToken ct = default)
+    {
+        var header = string.IsNullOrWhiteSpace(authHeader) ? "Authorization" : authHeader.Trim();
+        var config = new ResolvedConnectionConfig(null, "conf-file", endpointUrl, bearerToken, null, null, null, null, header);
+        using var request = BuildAuthenticatedRequest(config, HttpMethod.Post, "/api/v1/auth/rotate-token", bearerToken, payload);
+        return await SendForJsonAsync<RotatedBearerTokenResponseDto>(request, ct);
+    }
+
     public async Task<Result<BulkPushSecretsResponseDto>> BulkPushSecretsAsync(
         ResolvedConnectionConfig config,
         string contextName,
@@ -202,13 +252,21 @@ public sealed class DotVaultApiClient(HttpClient httpClient, OAuthTokenClient to
         string mediaType = "application/json")
     {
         var request = new HttpRequestMessage(method, CombineUrl(config.EndpointUrl, relativePath));
-        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", accessToken);
+        ApplyAuthHeader(request, config.AuthHeader, accessToken);
         request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
 
         if (body is not null)
             request.Content = new StringContent(JsonSerializer.Serialize(body, JsonOptions), Encoding.UTF8, mediaType);
 
         return request;
+    }
+
+    private static void ApplyAuthHeader(HttpRequestMessage request, string? authHeader, string accessToken)
+    {
+        if (string.IsNullOrWhiteSpace(authHeader) || string.Equals(authHeader, "Authorization", StringComparison.OrdinalIgnoreCase))
+            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", accessToken);
+        else
+            request.Headers.TryAddWithoutValidation(authHeader, "Bearer " + accessToken);
     }
 
     private async Task<Result<T>> SendForJsonAsync<T>(HttpRequestMessage request, CancellationToken ct)

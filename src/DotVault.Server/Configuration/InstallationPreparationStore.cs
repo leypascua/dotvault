@@ -9,7 +9,9 @@ public sealed record InstallationPreparationDefaults(
     bool? OAuthRequireHttpsMetadata,
     string? KmsPath,
     string? PathBase,
-    bool? ForwardedHeadersEnabled);
+    bool? ForwardedHeadersEnabled,
+    string? AuthMode = null,
+    string? AuthRequestHeader = null);
 
 public sealed record InstallationPreparationMarker(
     int SchemaVersion,

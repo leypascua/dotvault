@@ -25,6 +25,7 @@ using Xunit;
 
 namespace DotVault.Cli.Tests.E2E;
 
+[Collection("CliServerE2E")]
 public sealed class DotVaultCliServerE2ETests : IAsyncLifetime
 {
     private readonly LiveServerInstance _stagingServer = new("CliStaging", "https://staging.vault.test", "/DotVault", "staging-admin", "staging-secret-111");

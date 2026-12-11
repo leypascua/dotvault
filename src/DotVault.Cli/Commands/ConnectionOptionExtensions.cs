@@ -65,9 +65,10 @@ public class ConnectionOptionsBase
     public string? Profile { get; set; }
     public string? Endpoint { get; set; }
     public string? Token { get; set; }
+    public string? AuthHeader { get; set; }
     public bool Json { get; set; }
 
-    public ConnectionOverrides ToOverrides() => new(Profile, Endpoint, Token);
+    public ConnectionOverrides ToOverrides() => new(Profile, Endpoint, Token, AuthHeader);
 }
 
 public static class ConnectionOptionExtensions
@@ -77,8 +78,10 @@ public static class ConnectionOptionExtensions
             (value, opts) => opts.Profile = value)
         .AddOption("--endpoint|-u", $"Override DotVault server base URL (overrides {ConnectionConfigResolver.EndpointEnvVar}, e.g. https://vault.example.com/DotVault)",
             (value, opts) => opts.Endpoint = value)
-        .AddOption("--token", $"Use a pre-acquired OAuth Bearer access token (overrides {ConnectionConfigResolver.AccessTokenEnvVar})",
+        .AddOption("--token", $"Use a bearer access token (overrides {ConnectionConfigResolver.AccessTokenEnvVar})",
             (value, opts) => opts.Token = value)
+        .AddOption("--auth-header", $"Custom auth request header name (e.g. X-DOTVAULT-Authorization; overrides {ConnectionConfigResolver.AuthHeaderEnvVar})",
+            (value, opts) => opts.AuthHeader = value)
         .AddFlag("--json", "Output machine-readable JSON to stdout",
             (value, opts) => opts.Json = value);
 

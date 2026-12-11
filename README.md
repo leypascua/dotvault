@@ -252,6 +252,14 @@ dotvault env apply --context Acme.OrdersApi --env Staging --source .\orders-stag
 dotvault env keygen --output /run/secrets/dotvault_master_key
 dotvault env apply --context Acme.OrdersApi --env Production --source .\orders-prod.env --encrypt-output /etc/dotvault/conf --kms masterkey --master-key-file /run/secrets/dotvault_master_key --export sh --delete-source
 dotvault env apply --context Acme.OrdersApi --env Development --source .\orders-dev.env --scope User
+
+# 5. Built-in Bearer mode (no external OIDC IdP): `clients add` writes a ready-to-go restricted .env file by default,
+#    and a separate OS scheduled task / cron job can self-rotate `.envx` in place with ZERO admin credentials
+dotvault profile set prod-bearer --endpoint https://vault.prod.example --bearer-token-file .\admin.token --auth-header X-DOTVAULT-Authorization --default
+dotvault clients add --context Acme.OrdersApi --client orders-api-prod --ip 10.0.5.0/24 --ttl-days 90 --output-env .\orders-prod.env
+dotvault env apply --context Acme.OrdersApi --env Production --source .\orders-prod.env --encrypt-output C:\ProgramData\DotVault\OrdersApi-Prod --scope Machine --delete-source
+dotvault env rotate-token --context Acme.OrdersApi --env Production --grace-minutes 60
+dotvault clients rotate-token --context Acme.OrdersApi --client orders-api-prod --grace-minutes 0
 ```
 
 See [DotVault.Cli Environment Variables](#dotvaultcli) for `DOTVAULT_CLI_*` overrides and [DotVault.Client Environment Variables](#dotvaultclient) for `DV_{CTX}_{ENV}_CONF` and `DV_*` variables.
@@ -301,6 +309,17 @@ Complete reference for DotVault's `DOTVAULT_SERVER_*` (server), `DOTVAULT_CLI_*`
 | `DotVault__Server__Auth__ForwardedHeaders__KnownNetworks__{n}` | `DotVault:Server:Auth:ForwardedHeaders:KnownNetworks:{n}` | *(empty)* | Zero-indexed (`__0`, `__1`, ...) trusted reverse-proxy CIDRs (e.g., `172.28.0.0/24`) when forwarded headers are enabled. |
 | `DOTVAULT_SERVER_EXTRA_CA_CERT` | *(Docker entrypoint only)* | *(empty)* | Path inside the container to an additional PEM root CA certificate merged with system CAs into `SSL_CERT_FILE`. Fails closed if missing or unreadable. |
 
+#### Authentication Mode, Custom Proxy Header & Built-in Bearer Tokens
+
+| Variable | Config Path | Default | Description |
+|---|---|---|---|
+| `DOTVAULT_SERVER_AUTH_MODE` | `DotVault:Server:Auth:Mode` | `OAuth` | Strictly single-mode authentication: `OAuth` (external OIDC/JWKS JWTs) or `Bearer` (built-in SHA-256-hashed opaque tokens `dv_a_`/`dv_c_` bound to `AllowedIpRanges`, no IdP required). Selectable in Onboarding and `prepare`/`install`. |
+| `DOTVAULT_SERVER_AUTH_REQUEST_HEADER` | `DotVault:Server:Auth:RequestHeader` | *(empty)* | Optional custom HTTP header (e.g., `X-DOTVAULT-Authorization`) checked ahead of `Authorization` in **both** `OAuth` and `Bearer` modes when a reverse proxy relies on `Authorization`. Expects `Bearer <token>`. |
+| `DOTVAULT_SERVER_BEARER_DEFAULT_TOKEN_LIFETIME_DAYS` | `DotVault:Server:Auth:Bearer:DefaultTokenLifetimeDays` | `90` | Default bearer token lifetime in days (`1`–`MaxTokenLifetimeDays`) used on client creation, onboarding bootstrap, and rotation. |
+| `DOTVAULT_SERVER_BEARER_MAX_TOKEN_LIFETIME_DAYS` | `DotVault:Server:Auth:Bearer:MaxTokenLifetimeDays` | `365` | Upper bound (`1`–`3650`) enforced on requested `--ttl-days` / `tokenLifetimeDays`. |
+| `DOTVAULT_SERVER_BEARER_ROTATION_GRACE_MINUTES` | `DotVault:Server:Auth:Bearer:DefaultRotationGraceMinutes` | `60` | Default overlap window in minutes (`0`–`43200`) during which the previous token remains valid after rotation (`0` = immediate revocation). |
+| `DOTVAULT_SERVER_BEARER_ALLOW_SELF_ROTATION` | `DotVault:Server:Auth:Bearer:AllowSelfRotation` | `true` | Allows `ContextClient` tokens to call `POST /api/v1/auth/rotate-token` (subject to `AllowedIpRanges`) for zero-admin scheduled rotation via `dotvault env rotate-token`. |
+
 #### Database & Caching
 
 | Variable | Config Path | Default | Description |
@@ -343,7 +362,8 @@ Used by `DotVaultClientSettingsBuilder.FromEnvironment(...)`, `.NET Framework` `
 - **Segment sanitization:** `{CTX}` (context name) and `{ENV}` (environment name) are uppercased with `.` and `-` replaced by `_` (for example, `Acme.OrdersApi` -> `ACME_ORDERSAPI`, `pre-prod` -> `PRE_PROD`). If the sanitized variable is unset, the unsanitized uppercase form is checked as a fallback.
 - **Environment resolution:** `{ENV}` resolves from explicit code/XML configuration -> `ASPNETCORE_ENVIRONMENT` -> `DOTNET_ENVIRONMENT`. For remote lookups it defaults to `Production`; for `LOCAL_SECRETS` an unset environment remains empty. On legacy `.NET Framework` / IIS 10+ hosts serving multiple environments (e.g., `Development` and `Staging` on the same server), omit `environment` in `Web.config` and set `DOTNET_ENVIRONMENT` (or `ASPNETCORE_ENVIRONMENT`) per IIS Application Pool (`applicationHost.config` `<environmentVariables>`).
 - **Precedence (high to low):**
-  - `ENDPOINT_URL`, `OAUTH_TOKEN_URL`, `OAUTH_SCOPES`: explicit code/XML override -> direct `DV_{CTX}_{ENV}_*` env var -> key inside `DV_{CTX}_{ENV}_CONF` -> `DV_{ENV}_*`.
+  - `ENDPOINT_URL`, `AUTH_HEADER`, `OAUTH_TOKEN_URL`, `OAUTH_SCOPES`: explicit code/XML override -> direct `DV_{CTX}_{ENV}_*` env var -> key inside `DV_{CTX}_{ENV}_CONF` -> `DV_{ENV}_*`.
+  - `AUTH_BEARER_TOKEN` (Bearer mode, mutually exclusive with `OAUTH_*` — fails closed with `AmbiguousAuthOptions` if both are configured): explicit `WithAccessToken(...)` -> Tier 1 (`DV_{CTX}_{ENV}_AUTH_BEARER_TOKEN` -> `DV_{CTX}_{ENV}_CONF`) -> Tier 2 (`DV_{CTX}_AUTH_BEARER_TOKEN`) -> Tier 3 (`DV_{ENV}_AUTH_BEARER_TOKEN`). When loaded from `DV_{CTX}_{ENV}_CONF`, `DotVault.Client` automatically reloads `.env`/`.envx` on `401 Unauthorized` or file change for zero-downtime token cycling.
   - `OAUTH_CLIENT_ID` & `OAUTH_CLIENT_SECRET` (**atomic pair**): explicit code/XML override -> Tier 1 (`DV_{CTX}_{ENV}_*` env var -> `DV_{CTX}_{ENV}_CONF`) -> Tier 2 (`DV_{CTX}_*`) -> Tier 3 (`DV_{ENV}_*`). If *either* `OAUTH_CLIENT_ID` or `OAUTH_CLIENT_SECRET` is set at a higher tier, resolution stops at that tier and fails fast if the other half is missing (credentials are never mixed across tiers).
 - **Encrypted `.envx` configuration files (`DV_{CTX}_{ENV}_CONF`):**
   - Files ending in `.envx` are decrypted fail-closed and verified against `{CTX}|{ENV}` scope (`dpapi-local-machine` on Windows or `masterkey-a256cbc-hs256` cross-platform); plaintext `.env` files are parsed directly.
@@ -351,9 +371,11 @@ Used by `DotVaultClientSettingsBuilder.FromEnvironment(...)`, `.NET Framework` `
 
 | Variable | Fallback Chain | Description |
 |---|---|---|
-| `DV_{CTX}_{ENV}_CONF` | *(none — fail-closed if set)* | Path to a plaintext `.env` or encrypted `.envx` file containing unprefixed `DotVault.Client` keys (`ENDPOINT_URL`, `OAUTH_TOKEN_URL`, `OAUTH_CLIENT_ID`, `OAUTH_CLIENT_SECRET`, `OAUTH_SCOPES`, `LOCAL_SECRETS`). Exported by `dotvault env apply`. |
+| `DV_{CTX}_{ENV}_CONF` | *(none — fail-closed if set)* | Path to a plaintext `.env` or encrypted `.envx` file containing unprefixed `DotVault.Client` keys (`ENDPOINT_URL`, `AUTH_HEADER`, `AUTH_BEARER_TOKEN`, `OAUTH_TOKEN_URL`, `OAUTH_CLIENT_ID`, `OAUTH_CLIENT_SECRET`, `OAUTH_SCOPES`, `LOCAL_SECRETS`). Exported by `dotvault env apply`. |
 | `DV_{CTX}_{ENV}_MASTER_KEY` / `DV_{CTX}_{ENV}_MASTER_KEY_FILE` | `DV_{ENV}_MASTER_KEY(_FILE)` -> `DV_MASTER_KEY(_FILE)` | Base64-encoded 256-bit (32-byte) master key (inline or UTF-8 file path, mutually exclusive within each tier) used to decrypt `masterkey-a256cbc-hs256` `.envx` files. |
 | `DV_{CTX}_{ENV}_ENDPOINT_URL` | `DV_{CTX}_{ENV}_CONF` -> `DV_{ENV}_ENDPOINT_URL` | DotVault server base URL (supports sub-paths, e.g., `https://stage.host.com/DotVault`). Required in remote mode unless configured in code/XML. |
+| `DV_{CTX}_{ENV}_AUTH_HEADER` | `DV_{CTX}_{ENV}_CONF` -> `DV_{ENV}_AUTH_HEADER` | Optional custom auth request header name sent to `DotVault.Server` (e.g., `X-DOTVAULT-Authorization`; defaults to `Authorization`). Never modifies outbound OAuth IdP token-endpoint requests. |
+| `DV_{CTX}_{ENV}_AUTH_BEARER_TOKEN` | `DV_{CTX}_{ENV}_CONF` -> `DV_{CTX}_AUTH_BEARER_TOKEN` -> `DV_{ENV}_AUTH_BEARER_TOKEN` | Built-in DotVault bearer token (`dv_c_...`) for servers running `Auth:Mode=Bearer`. Mutually exclusive with `OAUTH_*`. Prefer storing inside encrypted `DV_{CTX}_{ENV}_CONF` (`.envx`) for at-rest protection and live reload on rotation. |
 | `DV_{CTX}_{ENV}_OAUTH_TOKEN_URL` | `DV_{CTX}_{ENV}_CONF` -> `DV_{ENV}_OAUTH_TOKEN_URL` | OAuth 2.0 `client_credentials` token endpoint URL. |
 | `DV_{CTX}_{ENV}_OAUTH_CLIENT_ID` | `DV_{CTX}_{ENV}_CONF` -> `DV_{CTX}_OAUTH_CLIENT_ID` -> `DV_{ENV}_OAUTH_CLIENT_ID` | OAuth `client_id` (resolved atomically with `OAUTH_CLIENT_SECRET`). Use `DV_{ENV}_OAUTH_CLIENT_*` only on dedicated hosts or with a shared least-privilege `ContextClient` (never an `AdminClient`). |
 | `DV_{CTX}_{ENV}_OAUTH_CLIENT_SECRET` | `DV_{CTX}_{ENV}_CONF` -> `DV_{CTX}_OAUTH_CLIENT_SECRET` -> `DV_{ENV}_OAUTH_CLIENT_SECRET` | OAuth `client_secret` (resolved atomically with `OAUTH_CLIENT_ID`). |
@@ -381,7 +403,8 @@ Target resolution precedence (high to low): **CLI flags** (`--profile`, `--endpo
 | `DOTVAULT_CLI_CONFIG_DIR` | `~/.dotvault` (`%USERPROFILE%\.dotvault`) | Directory storing `profiles.json`. |
 | `DOTVAULT_CLI_PROFILE` | Saved default profile | Selects the active named server profile (overridden by `--profile`). |
 | `DOTVAULT_CLI_ENDPOINT_URL` | Selected profile `endpointUrl` | Target DotVault server base URL (overridden by `--endpoint`). |
-| `DOTVAULT_CLI_ACCESS_TOKEN` | *(none)* | Pre-acquired OAuth Bearer JWT (overridden by `--token`); skips OAuth `client_credentials` token exchange. |
+| `DOTVAULT_CLI_ACCESS_TOKEN` | Selected profile DPAPI-protected bearer token | Pre-acquired OAuth JWT or built-in AdminClient bearer token (overridden by `--token`); skips OAuth `client_credentials` token exchange. |
+| `DOTVAULT_CLI_AUTH_HEADER` | Selected profile `authHeader` (`Authorization`) | Optional custom auth request header sent to `DotVault.Server` (e.g., `X-DOTVAULT-Authorization`; overridden by `--auth-header`). |
 | `DOTVAULT_CLI_OAUTH_TOKEN_URL` | Selected profile `tokenUrl` | OAuth 2.0 `client_credentials` token endpoint URL. |
 | `DOTVAULT_CLI_OAUTH_CLIENT_ID` | Selected profile `clientId` | OAuth `client_id` for `client_credentials` login. |
 | `DOTVAULT_CLI_OAUTH_CLIENT_SECRET` | Selected profile DPAPI-protected secret | OAuth `client_secret` for `client_credentials` login (useful in CI runners or non-Windows hosts). |
@@ -395,7 +418,7 @@ Authoritative design and contributor documentation lives in [`.docs/README.md`](
 
 - [Domain Ontology & Glossary](.docs/domain-ontology.md) — Core entities, secret/KEK lifecycles, input normalization, envelope wire layout, and KMS reflection contract.
 - [Features & Known Challenges](.docs/features-and-challenges.md) — Milestone status matrix and technical mitigations (DPAPI, dual migrations, cache vs KEK expiry, sub-path/proxy hosting, `.NET Framework 4.7.2`).
-- [Architectural Decision Log](.docs/decisions.md) — ADRs (`ADR-001`–`ADR-017`), config precedence, migration strategy, and approved OSS package list.
+- [Architectural Decision Log](.docs/decisions.md) — ADRs (`ADR-001`–`ADR-018`), config precedence, migration strategy, and approved OSS package list.
 - [Coding Standards & Testing Guide](.docs/code-style.md) — CQS/SRP, 20-line method cap, `Result<T>`/`Error` pattern, `DotVaultDbContext` extensions, security checklist, and testing strategy.
 
 ## License

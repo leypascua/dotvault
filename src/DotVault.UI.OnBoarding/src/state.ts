@@ -1,4 +1,5 @@
 import type {
+  AuthMode,
   CompleteOnboardingRequest,
   OnboardingOAuthPayload,
   OnboardingStatusResponse,
@@ -22,6 +23,12 @@ export interface WizardState {
   dbConnectionString: string;
   dbVerified: boolean;
   dbTestResult: TestDatabaseResponse | null;
+  authMode: AuthMode;
+  authRequestHeader: string;
+  bearerDefaultTokenLifetimeDays: number;
+  bearerMaxTokenLifetimeDays: number;
+  bearerRotationGraceMinutes: number;
+  bearerAllowSelfRotation: boolean;
   oauthMetadataAddress: string;
   oauthIssuer: string;
   oauthAudience: string;
@@ -58,6 +65,8 @@ export function createInitialState(status: OnboardingStatusResponse): WizardStat
       ? prep.databaseProvider
       : d.databaseProvider || 'Sqlite';
   const defaultIp = status.callerIp ? `${status.callerIp}/32` : '127.0.0.1/32';
+  const initialAuthMode: AuthMode =
+    prepDefaults?.authMode === 'Bearer' || d.authMode === 'Bearer' ? 'Bearer' : 'OAuth';
   return {
     step: 0,
     maxStepReached: 0,
@@ -67,6 +76,12 @@ export function createInitialState(status: OnboardingStatusResponse): WizardStat
     dbConnectionString: initialProvider === 'Sqlite' ? d.defaultSqliteConnectionString : '',
     dbVerified: false,
     dbTestResult: null,
+    authMode: initialAuthMode,
+    authRequestHeader: prepDefaults?.authRequestHeader ?? '',
+    bearerDefaultTokenLifetimeDays: d.bearerDefaultTokenLifetimeDays ?? 90,
+    bearerMaxTokenLifetimeDays: d.bearerMaxTokenLifetimeDays ?? 365,
+    bearerRotationGraceMinutes: d.bearerRotationGraceMinutes ?? 60,
+    bearerAllowSelfRotation: d.bearerAllowSelfRotation ?? true,
     oauthMetadataAddress: prepDefaults?.oauthMetadataAddress ?? '',
     oauthIssuer: prepDefaults?.oauthIssuer ?? '',
     oauthAudience: d.oauthAudience ?? 'dotvault-server',
@@ -122,11 +137,22 @@ export function toCompleteRequest(state: WizardState): CompleteOnboardingRequest
       : null;
 
   return {
+    authMode: state.authMode,
+    authRequestHeader: state.authRequestHeader.trim() || null,
     database: {
       provider: state.dbProvider,
       connectionString: state.dbConnectionString.trim(),
     },
-    oauth: toOAuthPayload(state),
+    oauth: state.authMode === 'OAuth' ? toOAuthPayload(state) : null,
+    bearer:
+      state.authMode === 'Bearer'
+        ? {
+            defaultTokenLifetimeDays: state.bearerDefaultTokenLifetimeDays,
+            maxTokenLifetimeDays: state.bearerMaxTokenLifetimeDays,
+            defaultRotationGraceMinutes: state.bearerRotationGraceMinutes,
+            allowSelfRotation: state.bearerAllowSelfRotation,
+          }
+        : null,
     adminClient: {
       clientId: state.adminClientId.trim(),
       allowedIpRanges: state.adminAllowedIpRanges.trim(),
@@ -173,12 +199,26 @@ export function buildQuickStartSnippet(state: WizardState, origin: string): stri
   const ctx = sanitizeEnvSegment(state.initialContextName);
   const env = sanitizeEnvSegment(state.status.environmentName || 'Production');
   const firstClient = state.initialContextClients.find((c) => c.clientId.trim().length > 0);
+  const customHeader = state.authRequestHeader.trim();
+  const headerLines = customHeader ? [`DV_${ctx}_${env}_AUTH_HEADER=${customHeader}`] : [];
+
+  if (state.authMode === 'Bearer') {
+    return [
+      `# DotVault.Client environment variables for context "${state.initialContextName.trim()}" (Bearer mode)`,
+      `DV_${ctx}_${env}_ENDPOINT_URL=${origin}`,
+      ...headerLines,
+      `DV_${ctx}_${env}_AUTH_BEARER_TOKEN=<minted-context-client-bearer-token>`,
+      `# Recommended for IIS/servers: store in an encrypted .envx file and point DV_${ctx}_${env}_CONF to it via 'dotvault env apply'.`,
+    ].join('\n');
+  }
+
   const tokenUrl = state.oauthTestResult?.tokenEndpoint || 'https://<your-idp>/connect/token';
   const clientId = firstClient?.clientId.trim() || '<your-context-client-id>';
 
   return [
     `# DotVault.Client environment variables for context "${state.initialContextName.trim()}"`,
     `DV_${ctx}_${env}_ENDPOINT_URL=${origin}`,
+    ...headerLines,
     `DV_${ctx}_${env}_OAUTH_TOKEN_URL=${tokenUrl}`,
     `DV_${ctx}_${env}_OAUTH_CLIENT_ID=${clientId}`,
     `DV_${ctx}_${env}_OAUTH_CLIENT_SECRET=<your-oauth-client-secret>`,

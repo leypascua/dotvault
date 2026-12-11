@@ -195,7 +195,8 @@ public static class OnboardingHostSetup
             ? null
             : new OnboardingPreparationDefaultsDto(
                 d.OAuthMetadataAddress, d.OAuthIssuer, d.OAuthRequireHttpsMetadata,
-                d.KmsPath, d.PathBase, d.ForwardedHeadersEnabled);
+                d.KmsPath, d.PathBase, d.ForwardedHeadersEnabled,
+                d.AuthMode, d.AuthRequestHeader);
 
         return new OnboardingPreparationDto(true, marker.DatabaseProvider, marker.PreparedAtUtc, defaultsDto);
     }

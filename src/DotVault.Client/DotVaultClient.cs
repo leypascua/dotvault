@@ -20,14 +20,15 @@ public sealed class DotVaultClient : IDisposable
             throw new DotVaultException("DotVaultClientSettings is required.", "InvalidSettings");
 
         (_httpClient, _disposeHttpClient) = CreateHttpClient(settings);
-        var transport = new DotVaultHttpTransport(_httpClient, settings.RetryPolicy, settings.UtcNow, settings.Delay);
+        var transport = new DotVaultHttpTransport(_httpClient, settings.RetryPolicy, settings.UtcNow, settings.Delay, settings.AuthHeaderName);
         _tokenManager = new TokenManager(
             transport,
             settings.IsLocalSecretsMode,
             settings.OAuthOptions,
             settings.StaticAccessToken,
             settings.TokenProvider,
-            settings.UtcNow);
+            settings.UtcNow,
+            settings.ConfBearerReloader);
         _cache = settings.CacheTtl.HasValue ? new SecretCache(settings.CacheTtl.Value, settings.UtcNow) : null;
         _authClient = new AuthClient(_tokenManager);
         _secretsClient = new SecretsClient(settings, transport, _tokenManager, _cache);

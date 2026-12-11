@@ -32,7 +32,12 @@ public sealed record OnboardingDefaultsDto(
     [property: JsonPropertyName("oauthClientIdClaim")] string OAuthClientIdClaim,
     [property: JsonPropertyName("oauthRequireHttpsMetadata")] bool OAuthRequireHttpsMetadata,
     int CacheSecretTtlMinutes,
-    int KmsKekLifetimeDays);
+    int KmsKekLifetimeDays,
+    string AuthMode = "OAuth",
+    int BearerDefaultTokenLifetimeDays = 90,
+    int BearerMaxTokenLifetimeDays = 365,
+    int BearerRotationGraceMinutes = 60,
+    bool BearerAllowSelfRotation = true);
 
 public sealed record OnboardingPreparationDefaultsDto(
     [property: JsonPropertyName("oauthMetadataAddress")] string? OAuthMetadataAddress,
@@ -40,7 +45,9 @@ public sealed record OnboardingPreparationDefaultsDto(
     [property: JsonPropertyName("oauthRequireHttpsMetadata")] bool? OAuthRequireHttpsMetadata,
     string? KmsPath,
     string? PathBase,
-    bool? ForwardedHeadersEnabled);
+    bool? ForwardedHeadersEnabled,
+    string? AuthMode = null,
+    string? AuthRequestHeader = null);
 
 public sealed record OnboardingPreparationDto(
     bool IsPrepared,
@@ -143,12 +150,26 @@ public sealed record OnboardingAdvancedInput(
     OnboardingForwardedHeadersInput? ForwardedHeaders = null,
     string? PathBase = null);
 
+public sealed record OnboardingBearerInput(
+    int DefaultTokenLifetimeDays = 90,
+    int MaxTokenLifetimeDays = 365,
+    int DefaultRotationGraceMinutes = 60,
+    bool AllowSelfRotation = true);
+
+public sealed record OnboardingIssuedTokenDto(
+    string ClientId,
+    string BearerToken,
+    DateTimeOffset TokenExpiresAtUtc);
+
 public sealed record CompleteOnboardingRequest(
     OnboardingDatabaseInput Database,
-    OnboardingOAuthInput OAuth,
+    OnboardingOAuthInput? OAuth,
     OnboardingAdminClientInput AdminClient,
     OnboardingAdvancedInput? Advanced = null,
-    OnboardingContextInput? InitialContext = null);
+    OnboardingContextInput? InitialContext = null,
+    string? AuthMode = null,
+    string? AuthRequestHeader = null,
+    OnboardingBearerInput? Bearer = null);
 
 public sealed record CompleteOnboardingResponse(
     bool Initialized,
@@ -158,4 +179,9 @@ public sealed record CompleteOnboardingResponse(
     bool Restarting,
     string? InitialContextName = null,
     int InitialContextClientCount = 0,
-    IReadOnlyList<OnboardingExecutionStep>? ExecutedSteps = null);
+    IReadOnlyList<OnboardingExecutionStep>? ExecutedSteps = null,
+    string AuthMode = "OAuth",
+    string? AuthRequestHeader = null,
+    string? AdminBearerToken = null,
+    DateTimeOffset? AdminBearerTokenExpiresAtUtc = null,
+    IReadOnlyList<OnboardingIssuedTokenDto>? InitialContextClientTokens = null);

@@ -22,7 +22,13 @@ public sealed record OnboardingEnvDocument(
     bool ForwardedHeadersEnabled,
     IReadOnlyList<string> KnownProxies,
     IReadOnlyList<string> KnownNetworks,
-    string? PathBase = null);
+    string? PathBase = null,
+    string AuthMode = AuthOptions.ModeOAuth,
+    string? AuthRequestHeader = null,
+    int BearerDefaultTokenLifetimeDays = 90,
+    int BearerMaxTokenLifetimeDays = 365,
+    int BearerRotationGraceMinutes = 60,
+    bool BearerAllowSelfRotation = true);
 
 public static partial class DotEnvWriter
 {
@@ -66,8 +72,31 @@ public static partial class DotEnvWriter
     private static Error? AppendOAuthEntries(StringBuilder sb, OnboardingEnvDocument doc)
     {
         sb.AppendLine();
-        sb.AppendLine("# OAuth / OIDC");
-        return AppendPairs(sb,
+        sb.AppendLine("# Authentication");
+        var authPairs = new List<(string Key, string Value)> { (ServerEnvVars.AuthMode, doc.AuthMode) };
+        if (!string.IsNullOrWhiteSpace(doc.AuthRequestHeader))
+            authPairs.Add((ServerEnvVars.AuthRequestHeader, doc.AuthRequestHeader.Trim()));
+
+        var headerErr = AppendPairs(sb, authPairs);
+        if (headerErr is not null)
+            return headerErr;
+
+        return string.Equals(doc.AuthMode, AuthOptions.ModeBearer, StringComparison.OrdinalIgnoreCase)
+            ? AppendBearerEntries(sb, doc)
+            : AppendOidcEntries(sb, doc);
+    }
+
+    private static Error? AppendBearerEntries(StringBuilder sb, OnboardingEnvDocument doc) =>
+        AppendPairs(sb,
+        [
+            (ServerEnvVars.BearerDefaultTokenLifetimeDays, doc.BearerDefaultTokenLifetimeDays.ToString(CultureInfo.InvariantCulture)),
+            (ServerEnvVars.BearerMaxTokenLifetimeDays, doc.BearerMaxTokenLifetimeDays.ToString(CultureInfo.InvariantCulture)),
+            (ServerEnvVars.BearerRotationGraceMinutes, doc.BearerRotationGraceMinutes.ToString(CultureInfo.InvariantCulture)),
+            (ServerEnvVars.BearerAllowSelfRotation, doc.BearerAllowSelfRotation ? "true" : "false")
+        ]);
+
+    private static Error? AppendOidcEntries(StringBuilder sb, OnboardingEnvDocument doc) =>
+        AppendPairs(sb,
         [
             (ServerEnvVars.OAuthMetadataAddress, doc.OAuthMetadataAddress),
             (ServerEnvVars.OAuthIssuer, doc.OAuthIssuer),
@@ -77,7 +106,6 @@ public static partial class DotEnvWriter
             (ServerEnvVars.OAuthClientIdClaim, doc.OAuthClientIdClaim),
             (ServerEnvVars.OAuthRequireHttpsMetadata, doc.OAuthRequireHttpsMetadata ? "true" : "false")
         ]);
-    }
 
     private static Error? AppendAdvancedEntries(StringBuilder sb, OnboardingEnvDocument doc)
     {

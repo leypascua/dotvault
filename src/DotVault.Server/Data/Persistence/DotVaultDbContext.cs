@@ -45,7 +45,13 @@ public class DotVaultDbContext : DbContext
             entity.HasKey(x => x.Id);
             entity.Property(x => x.OAuthClientId).HasMaxLength(256).IsRequired();
             entity.Property(x => x.AllowedIpRanges).HasMaxLength(2000).IsRequired();
+            entity.Property(x => x.TokenId).HasMaxLength(32);
+            entity.Property(x => x.TokenHash).HasMaxLength(64);
+            entity.Property(x => x.PreviousTokenId).HasMaxLength(32);
+            entity.Property(x => x.PreviousTokenHash).HasMaxLength(64);
             entity.HasIndex(x => new { x.ContextId, x.OAuthClientId }).IsUnique();
+            entity.HasIndex(x => x.TokenId).IsUnique();
+            entity.HasIndex(x => x.PreviousTokenId).IsUnique();
             entity.HasOne(x => x.Context)
                 .WithMany(x => x.Clients)
                 .HasForeignKey(x => x.ContextId)
@@ -62,7 +68,13 @@ public class DotVaultDbContext : DbContext
             entity.Property(x => x.OAuthClientId).HasMaxLength(256).IsRequired();
             entity.Property(x => x.AllowedIpRanges).HasMaxLength(2000).IsRequired();
             entity.Property(x => x.Description).HasMaxLength(512);
+            entity.Property(x => x.TokenId).HasMaxLength(32);
+            entity.Property(x => x.TokenHash).HasMaxLength(64);
+            entity.Property(x => x.PreviousTokenId).HasMaxLength(32);
+            entity.Property(x => x.PreviousTokenHash).HasMaxLength(64);
             entity.HasIndex(x => x.OAuthClientId).IsUnique();
+            entity.HasIndex(x => x.TokenId).IsUnique();
+            entity.HasIndex(x => x.PreviousTokenId).IsUnique();
         });
     }
 

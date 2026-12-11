@@ -237,22 +237,25 @@ function buildClientCard(
   const ipWrap = el('div');
   ipWrap.append(ipInput, chips);
 
-  const clientField = createField('OAuth Client ID', clientIdInput);
+  const isBearer = state.authMode === 'Bearer';
+  const clientField = createField(isBearer ? 'Client ID' : 'OAuth Client ID', clientIdInput);
   clientField.appendChild(overlapNote);
 
-  const credTester = createCredentialTesterPanel({
-    state,
-    api,
-    targetRole: 'ContextClient',
-    getClientId: () => clientIdInput.value,
-    getAllowedIps: () => ipInput.value,
-    initialResult: draft.credTestResult,
-    onResult: (res) => {
-      draft.credTestResult = res;
-    },
-  });
-
-  card.append(head, clientField, createField('Allowed IP / CIDR Ranges', ipWrap), credTester);
+  card.append(head, clientField, createField('Allowed IP / CIDR Ranges', ipWrap));
+  if (!isBearer) {
+    const credTester = createCredentialTesterPanel({
+      state,
+      api,
+      targetRole: 'ContextClient',
+      getClientId: () => clientIdInput.value,
+      getAllowedIps: () => ipInput.value,
+      initialResult: draft.credTestResult,
+      onResult: (res) => {
+        draft.credTestResult = res;
+      },
+    });
+    card.appendChild(credTester);
+  }
   return card;
 }
 
