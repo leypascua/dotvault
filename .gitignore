@@ -498,3 +498,4 @@ dotvault.db
 secrets.json
 keks.db
 src/DotVault.Cli/var/**
+src/DotVault.Server/var/**
