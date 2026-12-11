@@ -90,4 +90,93 @@ public sealed class EnvironmentConfigResolverTests
         Assert.Equal("Local", EnvironmentConfigResolver.ResolveEffectiveEnvironment(null, k => vars.TryGetValue(k, out var v) ? v : null));
         Assert.Equal("Staging", EnvironmentConfigResolver.ResolveEffectiveEnvironment("Staging", k => vars.TryGetValue(k, out var v) ? v : null));
     }
+
+    [Fact]
+    public void Resolve_UsesThreeTierPrecedenceForOAuthCredentials()
+    {
+        var vars = new Dictionary<string, string?>(StringComparer.Ordinal)
+        {
+            ["DV_PRODUCTION_ENDPOINT_URL"] = "https://global.vault",
+            ["DV_PRODUCTION_OAUTH_TOKEN_URL"] = "https://global.idp/token",
+            ["DV_PRODUCTION_OAUTH_CLIENT_ID"] = "env-client",
+            ["DV_PRODUCTION_OAUTH_CLIENT_SECRET"] = "env-secret"
+        };
+        string? Lookup(string k) => vars.TryGetValue(k, out var v) ? v : null;
+
+        var tier3 = EnvironmentConfigResolver.Resolve("GreeNova.OpsBackend", "Production", Lookup);
+        Assert.Equal("env-client", tier3.ClientId);
+        Assert.Equal("env-secret", tier3.ClientSecret);
+
+        vars["DV_GREENOVA_OPSBACKEND_OAUTH_CLIENT_ID"] = "ctx-client";
+        vars["DV_GREENOVA_OPSBACKEND_OAUTH_CLIENT_SECRET"] = "ctx-secret";
+        var tier2 = EnvironmentConfigResolver.Resolve("GreeNova.OpsBackend", "Production", Lookup);
+        Assert.Equal("ctx-client", tier2.ClientId);
+        Assert.Equal("ctx-secret", tier2.ClientSecret);
+
+        vars["DV_GREENOVA_OPSBACKEND_PRODUCTION_OAUTH_CLIENT_ID"] = "scoped-client";
+        vars["DV_GREENOVA_OPSBACKEND_PRODUCTION_OAUTH_CLIENT_SECRET"] = "scoped-secret";
+        var tier1 = EnvironmentConfigResolver.Resolve("GreeNova.OpsBackend", "Production", Lookup);
+        Assert.Equal("scoped-client", tier1.ClientId);
+        Assert.Equal("scoped-secret", tier1.ClientSecret);
+    }
+
+    [Fact]
+    public void Resolve_TreatsOAuthCredentialsAsAtomicPair_AndFailsFastOnPartialTier()
+    {
+        var vars = new Dictionary<string, string?>(StringComparer.Ordinal)
+        {
+            ["DV_PRODUCTION_ENDPOINT_URL"] = "https://global.vault",
+            ["DV_PRODUCTION_OAUTH_TOKEN_URL"] = "https://global.idp/token",
+            ["DV_PRODUCTION_OAUTH_CLIENT_ID"] = "env-client",
+            ["DV_PRODUCTION_OAUTH_CLIENT_SECRET"] = "env-secret",
+            ["DV_GREENOVA_OPSBACKEND_OAUTH_CLIENT_ID"] = "ctx-client-only"
+        };
+        string? Lookup(string k) => vars.TryGetValue(k, out var v) ? v : null;
+
+        var resolved = EnvironmentConfigResolver.Resolve("GreeNova.OpsBackend", "Production", Lookup);
+        Assert.Equal("ctx-client-only", resolved.ClientId);
+        Assert.Null(resolved.ClientSecret);
+
+        var builder = new DotVaultClientSettingsBuilder()
+            .FromEnvironment("GreeNova.OpsBackend", "Production")
+            .WithEnvironmentReader(Lookup);
+
+        var ex = Assert.Throws<DotVaultException>(() => builder.Build());
+        Assert.Equal("InvalidOAuthOptions", ex.ErrorCode);
+    }
+
+    [Fact]
+    public void Resolve_DoesNotMixTier1PartialSecretWithLowerTierClientId()
+    {
+        var vars = new Dictionary<string, string?>(StringComparer.Ordinal)
+        {
+            ["DV_PRODUCTION_OAUTH_CLIENT_ID"] = "env-client",
+            ["DV_PRODUCTION_OAUTH_CLIENT_SECRET"] = "env-secret",
+            ["DV_GREENOVA_OPSBACKEND_OAUTH_CLIENT_ID"] = "ctx-client",
+            ["DV_GREENOVA_OPSBACKEND_OAUTH_CLIENT_SECRET"] = "ctx-secret",
+            ["DV_GREENOVA_OPSBACKEND_PRODUCTION_OAUTH_CLIENT_SECRET"] = "scoped-secret-only"
+        };
+
+        var resolved = EnvironmentConfigResolver.Resolve(
+            "GreeNova.OpsBackend", "Production", k => vars.TryGetValue(k, out var v) ? v : null);
+
+        Assert.Null(resolved.ClientId);
+        Assert.Equal("scoped-secret-only", resolved.ClientSecret);
+    }
+
+    [Fact]
+    public void Resolve_FallsBackToRawUppercaseContextForContextOnlyOAuthCredentials()
+    {
+        var vars = new Dictionary<string, string?>(StringComparer.Ordinal)
+        {
+            ["DV_GREENOVA.OPSBACKEND_OAUTH_CLIENT_ID"] = "raw-ctx-client",
+            ["DV_GREENOVA.OPSBACKEND_OAUTH_CLIENT_SECRET"] = "raw-ctx-secret"
+        };
+
+        var resolved = EnvironmentConfigResolver.Resolve(
+            "GreeNova.OpsBackend", "Staging", k => vars.TryGetValue(k, out var v) ? v : null);
+
+        Assert.Equal("raw-ctx-client", resolved.ClientId);
+        Assert.Equal("raw-ctx-secret", resolved.ClientSecret);
+    }
 }

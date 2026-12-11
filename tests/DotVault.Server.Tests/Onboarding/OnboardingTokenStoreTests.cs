@@ -43,11 +43,15 @@ public sealed class OnboardingTokenStoreTests : IDisposable
     [Fact]
     public void EnvironmentToken_RejectsShortValueAndSkipsFileCreationWhenValid()
     {
+        var legacy = new OnboardingTokenStore(_tempDir, _clock, new Dictionary<string, string> { ["DOTVAULT_ONBOARDING_TOKEN"] = "legacy-token-ignored-123456" });
+        Assert.Equal("File", legacy.TokenSource);
+        File.Delete(legacy.TokenFilePath!);
+
         Assert.Throws<InvalidOperationException>(() =>
-            new OnboardingTokenStore(_tempDir, _clock, new Dictionary<string, string> { ["DOTVAULT_ONBOARDING_TOKEN"] = "too-short" }));
+            new OnboardingTokenStore(_tempDir, _clock, new Dictionary<string, string> { ["DOTVAULT_SERVER_ONBOARDING_TOKEN"] = "too-short" }));
 
         var validToken = "super-secret-setup-token-123456";
-        var store = new OnboardingTokenStore(_tempDir, _clock, new Dictionary<string, string> { ["DOTVAULT_ONBOARDING_TOKEN"] = validToken });
+        var store = new OnboardingTokenStore(_tempDir, _clock, new Dictionary<string, string> { ["DOTVAULT_SERVER_ONBOARDING_TOKEN"] = validToken });
         Assert.Equal("Environment", store.TokenSource);
         Assert.Null(store.TokenFilePath);
         Assert.Empty(Directory.GetFiles(_tempDir));
@@ -58,7 +62,7 @@ public sealed class OnboardingTokenStoreTests : IDisposable
     public void InvalidTokens_LockOutAfterFiveAttemptsAndMissingHeaderDoesNotCount()
     {
         var store = new OnboardingTokenStore(
-            _tempDir, _clock, new Dictionary<string, string> { ["DOTVAULT_ONBOARDING_TOKEN"] = "valid-token-at-least-16-chars" });
+            _tempDir, _clock, new Dictionary<string, string> { ["DOTVAULT_SERVER_ONBOARDING_TOKEN"] = "valid-token-at-least-16-chars" });
         var ip = IPAddress.Parse("10.1.2.3");
 
         for (var i = 0; i < 10; i++)

@@ -1,3 +1,4 @@
+using DotVault.Server.Configuration;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Design;
 
@@ -10,7 +11,7 @@ public sealed class SqliteDotVaultDbContextFactory : IDesignTimeDbContextFactory
 {
     public SqliteDotVaultDbContext CreateDbContext(string[] args)
     {
-        var connectionString = Environment.GetEnvironmentVariable("DOTVAULT_DB_CONNECTION_STRING")
+        var connectionString = Environment.GetEnvironmentVariable(ServerEnvVars.DbConnectionString)
             ?? $"Data Source={Path.Combine(Directory.GetCurrentDirectory(), "dotvault.db")}";
 
         var options = new DbContextOptionsBuilder<SqliteDotVaultDbContext>()

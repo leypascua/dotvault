@@ -36,10 +36,10 @@ public sealed class EnvironmentInitCliTests : IDisposable
         Assert.Equal(0, exit1);
         Assert.True(File.Exists(outputPath));
         var content = File.ReadAllText(outputPath);
-        Assert.Contains("DOTVAULT_ENVIRONMENT=Staging", content);
-        Assert.Contains("DOTVAULT_INSTALL_DB_CONNECTION_STRING=", content);
-        Assert.Contains("DOTVAULT_RUNTIME_DB_CONNECTION_STRING=", content);
-        Assert.Contains("OAUTH_METADATA_ADDRESS=", content);
+        Assert.Contains("DOTVAULT_SERVER_ENVIRONMENT=Staging", content);
+        Assert.Contains("DOTVAULT_SERVER_INSTALL_DB_CONNECTION_STRING=", content);
+        Assert.Contains("DOTVAULT_SERVER_RUNTIME_DB_CONNECTION_STRING=", content);
+        Assert.Contains("DOTVAULT_SERVER_OAUTH_METADATA_ADDRESS=", content);
         Assert.Contains("install --config", stdOut1);
 
         // Without --force fails
@@ -50,7 +50,7 @@ public sealed class EnvironmentInitCliTests : IDisposable
         // With --force overwrites
         var (exit3, _, _) = await RunCliAsync(["prepare", "--output", outputPath, "--env", "Production", "--force"]);
         Assert.Equal(0, exit3);
-        Assert.Contains("DOTVAULT_ENVIRONMENT=Production", File.ReadAllText(outputPath));
+        Assert.Contains("DOTVAULT_SERVER_ENVIRONMENT=Production", File.ReadAllText(outputPath));
     }
 
     [Fact]
@@ -150,7 +150,7 @@ public sealed class EnvironmentInitCliTests : IDisposable
         Assert.Null(InstallationPreparationStore.TryReadForEnvironment(_configDir, "Production"));
 
         // Already initialized environment fails fast
-        File.WriteAllText(Path.Combine(_configDir, ".env.Production"), "DOTVAULT_INITIALIZED=true\n");
+        File.WriteAllText(Path.Combine(_configDir, ".env.Production"), "DOTVAULT_SERVER_INITIALIZED=true\n");
         var (exit2, _, stdErr2) = await RunCliAsync(["install", "--config", configPath]);
         Assert.Equal(1, exit2);
         Assert.Contains("already initialized", stdErr2);
@@ -170,7 +170,7 @@ public sealed class EnvironmentInitCliTests : IDisposable
 
         // Second run via --config --delete-config reports up to date and deletes temp config
         var cfgPath = Path.Combine(_tempDir, "migrate.env");
-        File.WriteAllText(cfgPath, $"DOTVAULT_DB_PROVIDER=Sqlite\nDOTVAULT_INSTALL_DB_CONNECTION_STRING={conn}\n");
+        File.WriteAllText(cfgPath, $"DOTVAULT_SERVER_DB_PROVIDER=Sqlite\nDOTVAULT_SERVER_INSTALL_DB_CONNECTION_STRING={conn}\n");
         var (exit2, stdOut2, _) = await RunCliAsync(["database", "migrate", "--config", cfgPath, "--delete-config"]);
         Assert.Equal(0, exit2);
         Assert.Contains("already up to date", stdOut2);
@@ -209,17 +209,17 @@ public sealed class EnvironmentInitCliTests : IDisposable
     {
         var path = Path.Combine(_tempDir, $"install-{Guid.NewGuid():N}.env");
         File.WriteAllText(path, $"""
-            DOTVAULT_ENVIRONMENT={env}
-            DOTVAULT_CONFIG_DIR={configDir}
-            DOTVAULT_KMS_PATH={kmsPath ?? string.Empty}
-            DOTVAULT_DB_PROVIDER={provider}
-            DOTVAULT_INSTALL_DB_CONNECTION_STRING={installConn}
-            DOTVAULT_RUNTIME_DB_CONNECTION_STRING={runtimeConn ?? string.Empty}
-            OAUTH_METADATA_ADDRESS={metadataAddress}
-            OAUTH_ISSUER={issuer ?? string.Empty}
-            OAUTH_REQUIRE_HTTPS_METADATA={(requireHttps ? "true" : "false")}
-            DOTVAULT_PATH_BASE={pathBase ?? string.Empty}
-            DOTVAULT_FORWARDED_HEADERS_ENABLED={(forwardedHeaders ? "true" : "false")}
+            DOTVAULT_SERVER_ENVIRONMENT={env}
+            DOTVAULT_SERVER_CONFIG_DIR={configDir}
+            DOTVAULT_SERVER_KMS_PATH={kmsPath ?? string.Empty}
+            DOTVAULT_SERVER_DB_PROVIDER={provider}
+            DOTVAULT_SERVER_INSTALL_DB_CONNECTION_STRING={installConn}
+            DOTVAULT_SERVER_RUNTIME_DB_CONNECTION_STRING={runtimeConn ?? string.Empty}
+            DOTVAULT_SERVER_OAUTH_METADATA_ADDRESS={metadataAddress}
+            DOTVAULT_SERVER_OAUTH_ISSUER={issuer ?? string.Empty}
+            DOTVAULT_SERVER_OAUTH_REQUIRE_HTTPS_METADATA={(requireHttps ? "true" : "false")}
+            DOTVAULT_SERVER_PATH_BASE={pathBase ?? string.Empty}
+            DOTVAULT_SERVER_FORWARDED_HEADERS_ENABLED={(forwardedHeaders ? "true" : "false")}
             """);
         return path;
     }

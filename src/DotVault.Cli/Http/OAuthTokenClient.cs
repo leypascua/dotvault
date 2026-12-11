@@ -32,7 +32,7 @@ public sealed class OAuthTokenClient(HttpClient httpClient)
     {
         if (string.IsNullOrWhiteSpace(config.TokenUrl))
             return CliError.Configuration("MissingOAuthTokenUrl",
-                "No access token or OAuth token URL is configured. Pass '--token', set DOTVAULT_ACCESS_TOKEN, or configure --token-url on your profile.");
+                $"No access token or OAuth token URL is configured. Pass '--token', set {ConnectionConfigResolver.AccessTokenEnvVar}, or configure --token-url on your profile.");
 
         var urlCheck = CliInputNormalizer.NormalizeHttpUrl(config.TokenUrl, "OAuth token URL");
         if (urlCheck.IsFailure)
@@ -40,11 +40,11 @@ public sealed class OAuthTokenClient(HttpClient httpClient)
 
         if (string.IsNullOrWhiteSpace(config.ClientId))
             return CliError.Configuration("MissingOAuthClientId",
-                "OAuth client ID is required for client_credentials login (set --client-id on profile or DOTVAULT_OAUTH_CLIENT_ID).");
+                $"OAuth client ID is required for client_credentials login (set --client-id on profile or {ConnectionConfigResolver.ClientIdEnvVar}).");
 
         if (string.IsNullOrWhiteSpace(config.ClientSecret))
             return CliError.Configuration("MissingOAuthClientSecret",
-                "OAuth client secret is required for client_credentials login (set --client-secret on profile or DOTVAULT_OAUTH_CLIENT_SECRET).");
+                $"OAuth client secret is required for client_credentials login (set --client-secret on profile or {ConnectionConfigResolver.ClientSecretEnvVar}).");
 
         return Result.Success();
     }

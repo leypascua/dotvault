@@ -17,7 +17,7 @@ public sealed record TokenVerificationOutcome(bool IsSuccess, Error? Error, int?
 public sealed class OnboardingTokenStore
 {
     public const string TokenHeaderName = "X-DotVault-Setup-Token";
-    public const string TokenEnvVarName = "DOTVAULT_ONBOARDING_TOKEN";
+    public const string TokenEnvVarName = ServerEnvVars.OnboardingToken;
     public const string TokenFileName = ".onboarding-token";
     public const int MinEnvTokenLength = 16;
     public const int MaxFailedAttempts = 5;

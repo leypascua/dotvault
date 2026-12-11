@@ -1,3 +1,4 @@
+using DotVault.Server.Configuration;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Design;
 
@@ -10,7 +11,7 @@ public sealed class SqlServerDotVaultDbContextFactory : IDesignTimeDbContextFact
 {
     public SqlServerDotVaultDbContext CreateDbContext(string[] args)
     {
-        var connectionString = Environment.GetEnvironmentVariable("DOTVAULT_DB_CONNECTION_STRING")
+        var connectionString = Environment.GetEnvironmentVariable(ServerEnvVars.DbConnectionString)
             ?? "Server=(localdb)\\mssqllocaldb;Database=DotVaultDesign;Trusted_Connection=True;";
 
         var options = new DbContextOptionsBuilder<SqlServerDotVaultDbContext>()

@@ -42,7 +42,7 @@ public sealed class SubPathHostingE2ETests : IDisposable
     [Fact]
     public async Task PathBaseSubPath_WorksEndToEndAcrossOnboardingSpaAndNormalModeLocations()
     {
-        SetEnv("DOTVAULT_PATH_BASE", "/DotVault");
+        SetEnv("DOTVAULT_SERVER_PATH_BASE", "/DotVault");
 
         // Phase 1: Onboarding Mode under /DotVault
         using (var onboardingFactory = new SubPathTestFactory(_oidc, _clock, isOnboarding: true))
@@ -91,8 +91,8 @@ public sealed class SubPathHostingE2ETests : IDisposable
             Assert.Equal(HttpStatusCode.OK, completeResp.StatusCode);
         }
 
-        // Clear process env var to prove DOTVAULT_PATH_BASE persisted into .env.Testing drives Normal Mode
-        SetEnv("DOTVAULT_PATH_BASE", null);
+        // Clear process env var to prove DOTVAULT_SERVER_PATH_BASE persisted into .env.Testing drives Normal Mode
+        SetEnv("DOTVAULT_SERVER_PATH_BASE", null);
 
         // Phase 2: Normal Mode under /DotVault
         using (var normalFactory = new SubPathTestFactory(_oidc, _clock, isOnboarding: false))
@@ -140,7 +140,7 @@ public sealed class SubPathHostingE2ETests : IDisposable
     [Fact]
     public async Task XForwardedPrefix_AppliesFromTrustedProxyOnlyInOnboardingAndNormalModes()
     {
-        SetEnv("DOTVAULT_FORWARDED_HEADERS_ENABLED", "true");
+        SetEnv("DOTVAULT_SERVER_FORWARDED_HEADERS_ENABLED", "true");
         SetEnv("DotVault__Server__Auth__ForwardedHeaders__KnownProxies__0", "10.99.0.1");
 
         // Phase 1: Onboarding Mode honors X-Forwarded-Prefix & X-Forwarded-For ONLY from KnownProxies

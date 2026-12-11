@@ -227,16 +227,16 @@ public sealed class DotVaultClientServerE2ETests : IAsyncLifetime
         {
             var dbPath = Path.Combine(dir, "dotvault.db");
             File.WriteAllText(Path.Combine(dir, ".env.Testing"), $"""
-                DOTVAULT_DB_CONNECTION_STRING=Data Source={dbPath}
-                OAUTH_METADATA_ADDRESS={MetadataAddress}
-                OAUTH_ISSUER={Issuer}
-                DOTVAULT_KEYS_BASE={dir}
+                DOTVAULT_SERVER_DB_CONNECTION_STRING=Data Source={dbPath}
+                DOTVAULT_SERVER_OAUTH_METADATA_ADDRESS={MetadataAddress}
+                DOTVAULT_SERVER_OAUTH_ISSUER={Issuer}
+                DOTVAULT_SERVER_KMS_PATH={dir}
                 """);
 
             File.WriteAllText(Path.Combine(dir, "appsettings.json"), """
                 {
                   "ConnectionStrings": {
-                    "DotVault.Server.Data.Persistence.DotVaultDbContext": "${DOTVAULT_DB_CONNECTION_STRING}"
+                    "DotVault.Server.Data.Persistence.DotVaultDbContext": "${DOTVAULT_SERVER_DB_CONNECTION_STRING}"
                   },
                   "DotVault": {
                     "Server": {
@@ -244,8 +244,8 @@ public sealed class DotVaultClientServerE2ETests : IAsyncLifetime
                       "Cache": { "SecretTtlMinutes": 15 },
                       "Auth": {
                         "OAuth": {
-                          "MetadataAddress": "${OAUTH_METADATA_ADDRESS}",
-                          "Issuer": "${OAUTH_ISSUER}",
+                          "MetadataAddress": "${DOTVAULT_SERVER_OAUTH_METADATA_ADDRESS}",
+                          "Issuer": "${DOTVAULT_SERVER_OAUTH_ISSUER}",
                           "Audience": "dotvault-api",
                           "RolesClaim": "roles",
                           "AdminRole": "dotvault.admin",
@@ -256,7 +256,7 @@ public sealed class DotVaultClientServerE2ETests : IAsyncLifetime
                       "KeyManagement": {
                         "Type": "DotVault.KeyManagement.DPAPIEncodedKeyProvider,DotVault.Server",
                         "KekLifetimeDays": 90,
-                        "Options": { "Path": "${DOTVAULT_KEYS_BASE}" }
+                        "Options": { "Path": "${DOTVAULT_SERVER_KMS_PATH}" }
                       }
                     }
                   }

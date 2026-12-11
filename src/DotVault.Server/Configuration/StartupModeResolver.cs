@@ -8,7 +8,7 @@ public enum DotVaultStartupMode
 
 public static class StartupModeResolver
 {
-    public const string InitializedEnvVarName = "DOTVAULT_INITIALIZED";
+    public const string InitializedEnvVarName = ServerEnvVars.Initialized;
 
     private static readonly string[] RequiredConfigurationKeys =
     [

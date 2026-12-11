@@ -48,15 +48,16 @@ dotnet test DotVault.slnx -c Release --no-build
 - Set `DOTVAULT_SERVER_{ENVIRONMENT}_CONFIGURATION` to override the directory containing `.env*` and `appsettings.*.json`.
 - Any `${VAR}` placeholder in configuration values is expanded at startup (`${VAR:-default}` supplies a fallback); unresolved placeholders without a default **fail fast** at startup.
 - **Local `dotnet run` (Debug + Development only):** When compiled in `Debug` and running in `Development` (`ASPNETCORE_ENVIRONMENT` or `DOTNET_ENVIRONMENT`, set automatically by `Properties/launchSettings.json` in both `DotVault.Server` and `DotVault.Cli`), both hosts walk up to `DotVault.slnx` and load `.env` / `.env.Development` from the repository root at lowest `.env` precedence before project/config `.env` files, without overwriting existing process environment variables. `Release` builds and non-`Development` environments never load repository-root `.env` files.
+- See [Environment Variables](#environment-variables) for the complete list of `DOTVAULT_SERVER_*`, `DOTVAULT_CLI_*`, and `DV_*` variables across server, CLI, and client.
 
 ## Key Management Providers
 
-`DotVault.Server` ships with two built-in `IKeyManagementProvider` implementations sharing `.keys/keks.db` and concurrency-safe 90-day KEK rotation:
+`DotVault.Server` ships with two built-in `IKeyManagementProvider` implementations sharing `.keys/keks.db` and concurrency-safe 90-day KEK rotation (see [KMS Environment Variables](#key-management-kms)):
 
-| Provider (`DOTVAULT_KMS_TYPE`) | Supported OS | Configuration |
+| Provider (`DOTVAULT_SERVER_KMS_TYPE`) | Supported OS | Configuration |
 |---|---|---|
-| `DotVault.KeyManagement.DPAPIEncodedKeyProvider,DotVault.Server` *(default)* | Windows | Uses Windows DPAPI (`DataProtectionScope.LocalMachine`). Optional `DOTVAULT_KMS_PATH`. |
-| `DotVault.KeyManagement.MasterKeyEncodedKeyProvider,DotVault.Server` | Linux, Windows, macOS | Protects each KEK row with AES-256-GCM (AAD `master-kek:{kekId}`). Supply **either** `DOTVAULT_KMS_MASTER_KEY` (base64 32-byte key) **or** `DOTVAULT_KMS_MASTER_KEY_FILE` (path to UTF-8 file containing the base64 32-byte key) — configuring both or neither fails fast at startup. Optional `DOTVAULT_KMS_PATH`. |
+| `DotVault.KeyManagement.DPAPIEncodedKeyProvider,DotVault.Server` *(default)* | Windows | Uses Windows DPAPI (`DataProtectionScope.LocalMachine`). Optional `DOTVAULT_SERVER_KMS_PATH`. |
+| `DotVault.KeyManagement.MasterKeyEncodedKeyProvider,DotVault.Server` | Linux, Windows, macOS | Protects each KEK row with AES-256-GCM (AAD `master-kek:{kekId}`). Supply **either** `DOTVAULT_SERVER_KMS_MASTER_KEY` (base64 32-byte key) **or** `DOTVAULT_SERVER_KMS_MASTER_KEY_FILE` (path to UTF-8 file containing the base64 32-byte key) — configuring both or neither fails fast at startup. Optional `DOTVAULT_SERVER_KMS_PATH`. |
 
 Generate a 256-bit (32-byte) base64 master key:
 
@@ -78,9 +79,9 @@ In addition to HTTPS/TLS, `DotVault.Server`, `DotVault.Client`, and `DotVault.Cl
 
 - **Reads (`DotVault.Client`):** Automatically generates an ephemeral 2048-bit RSA keypair per request, sends its public JWK in `X-DotVault-Transport-Key`, decrypts the encrypted response in memory, and fails closed on plaintext responses by default (call `.AllowPlaintextTransport()` on `DotVaultClientSettingsBuilder` only if targeting an older server).
 - **Writes (`DotVault.Cli`):** Automatically fetches `GET /api/v1/transport-key` from the server's in-memory auto-rotating `ServerTransportKeyRing` (`24h` rotation, `15m` grace) and encrypts `secrets push` request bodies (with automatic single refresh-and-retry on `409 UnknownTransportKey`).
-- **Server configuration:**
-  - `DOTVAULT_TRANSPORT_ENCRYPTION_MODE` (`Optional` default | `Required`): In `Optional` mode, encrypted reads/writes are served whenever requested (automatic for `DotVault.Client` and `DotVault.Cli`) while preserving plaintext fallback for raw HTTP callers; set `Required` to reject unencrypted secret reads/writes with `400 TransportEncryptionRequired`.
-  - `DOTVAULT_TRANSPORT_KEY_ROTATION_HOURS` (default `24`) and `DOTVAULT_TRANSPORT_KEY_GRACE_MINUTES` (default `15`).
+- **Server configuration** (see [DotVault.Server Environment Variables](#dotvaultserver)):
+  - `DOTVAULT_SERVER_TRANSPORT_ENCRYPTION_MODE` (`Optional` default | `Required`): In `Optional` mode, encrypted reads/writes are served whenever requested (automatic for `DotVault.Client` and `DotVault.Cli`) while preserving plaintext fallback for raw HTTP callers; set `Required` to reject unencrypted secret reads/writes with `400 TransportEncryptionRequired`.
+  - `DOTVAULT_SERVER_TRANSPORT_KEY_ROTATION_HOURS` (default `24`) and `DOTVAULT_SERVER_TRANSPORT_KEY_GRACE_MINUTES` (default `15`).
 
 ## OAuth / OIDC Setup
 
@@ -98,34 +99,34 @@ Configure under `DotVault:Server:Auth:OAuth` in `appsettings.json` or via `.env`
 
 | Environment Variable | Config Path (`DotVault:Server:Auth:OAuth:*`) | Default | Description |
 |---|---|---|---|
-| `OAUTH_METADATA_ADDRESS` | `MetadataAddress` | *(required)* | Absolute URL to the OIDC discovery document (`/.well-known/openid-configuration`). |
-| `OAUTH_ISSUER` | `Issuer` | *(required)* | Exact expected JWT `iss` claim (including or omitting any trailing slash). |
-| `OAUTH_AUDIENCE` | `Audience` | `dotvault-server` | Expected JWT `aud` claim value. |
-| `OAUTH_ROLES_CLAIM` | `RolesClaim` | `roles` | JWT claim name carrying role(s) for role-based admin authorization. |
-| `OAUTH_ADMIN_ROLE` | `AdminRole` | `dotvault.Admin` | Exact role value (**case-sensitive**) granting full admin access. |
-| `OAUTH_CLIENT_ID_CLAIM` | `ClientIdClaim` | *(empty)* | Optional primary JWT claim name used to resolve the OAuth client ID before falling back to `azp` / `client_id`. |
-| `OAUTH_REQUIRE_HTTPS_METADATA` | `RequireHttpsMetadata` | `true` | Require HTTPS for discovery and JWKS endpoints. Keep `true` in production. |
+| `DOTVAULT_SERVER_OAUTH_METADATA_ADDRESS` | `MetadataAddress` | *(required)* | Absolute URL to the OIDC discovery document (`/.well-known/openid-configuration`). |
+| `DOTVAULT_SERVER_OAUTH_ISSUER` | `Issuer` | *(required)* | Exact expected JWT `iss` claim (including or omitting any trailing slash). |
+| `DOTVAULT_SERVER_OAUTH_AUDIENCE` | `Audience` | `dotvault-server` | Expected JWT `aud` claim value. |
+| `DOTVAULT_SERVER_OAUTH_ROLES_CLAIM` | `RolesClaim` | `roles` | JWT claim name carrying role(s) for role-based admin authorization. |
+| `DOTVAULT_SERVER_OAUTH_ADMIN_ROLE` | `AdminRole` | `dotvault.Admin` | Exact role value (**case-sensitive**) granting full admin access. |
+| `DOTVAULT_SERVER_OAUTH_CLIENT_ID_CLAIM` | `ClientIdClaim` | *(empty)* | Optional primary JWT claim name used to resolve the OAuth client ID before falling back to `azp` / `client_id`. |
+| `DOTVAULT_SERVER_OAUTH_REQUIRE_HTTPS_METADATA` | `RequireHttpsMetadata` | `true` | Require HTTPS for discovery and JWKS endpoints. Keep `true` in production. |
 
 ### Expected JWT Claims
 
 | Claim | Required | Validation / Resolution Rules |
 |---|---|---|
-| `iss` | Always | Must match `OAUTH_ISSUER` exactly. |
-| `aud` | Always | Must contain `OAUTH_AUDIENCE` (either as a string or inside an array). |
+| `iss` | Always | Must match `DOTVAULT_SERVER_OAUTH_ISSUER` exactly. |
+| `aud` | Always | Must contain `DOTVAULT_SERVER_OAUTH_AUDIENCE` (either as a string or inside an array). |
 | `exp` / `nbf` | Always | Standard JWT lifetime validation against server UTC time. |
-| Roles (`OAUTH_ROLES_CLAIM`, default `roles`) | Role-based Admins | Must contain `OAUTH_ADMIN_ROLE` (default `dotvault.Admin`, **case-sensitive**). Accepts a standard JSON array (`"roles": ["dotvault.Admin"]`), repeated claims, a single string value, or a JSON-encoded string array (`"[\"dotvault.Admin\"]"`). |
-| Client ID (`OAUTH_CLIENT_ID_CLAIM` -> `azp` -> `client_id`) | `AdminClient` & `ContextClient` | Resolved in order: configured `OAUTH_CLIENT_ID_CLAIM` (if set and non-empty), then `azp`, then `client_id`. Other claims (such as `appid` or `sub`) are **not** checked automatically—set `OAUTH_CLIENT_ID_CLAIM` explicitly if your IdP places the client ID there. |
-| `scope` | Optional (IdP-defined) | Not enforced by `DotVault.Server`. Configure scopes on `DotVault.Client` (`DV_*_OAUTH_SCOPES`) or `DotVault.Cli` (`--scopes` / `DOTVAULT_OAUTH_SCOPES`) only if your IdP requires them to issue the expected `aud` or role claims. |
+| Roles (`DOTVAULT_SERVER_OAUTH_ROLES_CLAIM`, default `roles`) | Role-based Admins | Must contain `DOTVAULT_SERVER_OAUTH_ADMIN_ROLE` (default `dotvault.Admin`, **case-sensitive**). Accepts a standard JSON array (`"roles": ["dotvault.Admin"]`), repeated claims, a single string value, or a JSON-encoded string array (`"[\"dotvault.Admin\"]"`). |
+| Client ID (`DOTVAULT_SERVER_OAUTH_CLIENT_ID_CLAIM` -> `azp` -> `client_id`) | `AdminClient` & `ContextClient` | Resolved in order: configured `DOTVAULT_SERVER_OAUTH_CLIENT_ID_CLAIM` (if set and non-empty), then `azp`, then `client_id`. Other claims (such as `appid` or `sub`) are **not** checked automatically—set `DOTVAULT_SERVER_OAUTH_CLIENT_ID_CLAIM` explicitly if your IdP places the client ID there. |
+| `scope` | Optional (IdP-defined) | Not enforced by `DotVault.Server`. Configure scopes on `DotVault.Client` (`DV_*_OAUTH_SCOPES`) or `DotVault.Cli` (`--scopes` / `DOTVAULT_CLI_OAUTH_SCOPES`) only if your IdP requires them to issue the expected `aud` or role claims. |
 
 ### Authorization Model
 
 - **Admin Access** (required for `/api/v1/contexts`, `/api/v1/admin-clients`, `/api/v1/contexts/{context}/clients`, secret write/bulk-push/delete/recover/purge/versions, and cross-context secret reads):
   Granted when **either**:
-  1. **Admin Role:** The token carries `OAUTH_ADMIN_ROLE` (default `dotvault.Admin`) in `OAUTH_ROLES_CLAIM` (no IP restriction), **or**
+  1. **Admin Role:** The token carries `DOTVAULT_SERVER_OAUTH_ADMIN_ROLE` (default `dotvault.Admin`) in `DOTVAULT_SERVER_OAUTH_ROLES_CLAIM` (no IP restriction), **or**
   2. **Registered `AdminClient` + IP Allowlist:** The resolved client ID is registered in `AdminClients` (seeded during onboarding or managed via `/api/v1/admin-clients`) **and** the caller IP matches its `AllowedIpRanges` (exact IPv4/IPv6 or CIDR). This enables M2M admin automation even when an IdP does not emit custom role claims.
 - **Runtime Secret Reads** (`GET /api/v1/contexts/{context}/environments/{environment}/secrets`):
   Granted to any **Admin** above, **or** to a `ContextClient` registered on `{context}` whose resolved client ID matches and whose caller IP matches `AllowedIpRanges`. Unauthorized callers receive `403 Forbidden` (avoiding context-existence enumeration).
-- **Reverse Proxies:** When running behind a reverse proxy, enable `DOTVAULT_FORWARDED_HEADERS_ENABLED=true` with explicit `KnownProxies` / `KnownNetworks` so IP allowlists evaluate the real client IP rather than the proxy IP (fail-closed by default).
+- **Reverse Proxies:** When running behind a reverse proxy, enable `DOTVAULT_SERVER_FORWARDED_HEADERS_ENABLED=true` with explicit `KnownProxies` / `KnownNetworks` so IP allowlists evaluate the real client IP rather than the proxy IP (fail-closed by default).
 
 ### Example Decoded JWT Payloads
 
@@ -157,10 +158,10 @@ Runtime `ContextClient` (or IP-restricted `AdminClient`) M2M token:
 
 Run a self-contained HTTPS dev stack (SQL Server 2022 + EF Core schema migration + pre-seeded `mock-oauth2-server` at `/auth/` + Caddy 2 internal CA + non-root `DotVault.Server` in Normal Mode) with all persistent runtime data isolated under gitignored `./var/`:
 
-1. **Create `.env` from `.env.example`** and set a strong `MSSQL_SA_PASSWORD` and a generated `DOTVAULT_KMS_MASTER_KEY`:
+1. **Create `.env` from `.env.example`** and set a strong `MSSQL_SA_PASSWORD` and a generated `DOTVAULT_SERVER_KMS_MASTER_KEY`:
    ```bash
    cp .env.example .env
-   # Edit .env and set MSSQL_SA_PASSWORD and DOTVAULT_KMS_MASTER_KEY (openssl rand -base64 32)
+   # Edit .env and set MSSQL_SA_PASSWORD and DOTVAULT_SERVER_KMS_MASTER_KEY (openssl rand -base64 32)
    ```
 2. **Add the dev hostname to your hosts file** (`/etc/hosts` on Linux/WSL2, and `C:\Windows\System32\drivers\etc\hosts` if testing from Windows):
    ```text
@@ -200,7 +201,7 @@ Run a self-contained HTTPS dev stack (SQL Server 2022 + EF Core schema migration
 
 ## First-Run Onboarding, IIS Pre-Onboarding CLI & Sub-Path Hosting
 
-When `.env.{Environment}` is absent, `DOTVAULT_INITIALIZED` is not `true`, and required startup settings are unset, `DotVault.Server` boots in an isolated **Onboarding Mode**:
+When `.env.{Environment}` is absent, `DOTVAULT_SERVER_INITIALIZED` is not `true`, and required startup settings are unset, `DotVault.Server` boots in an isolated **Onboarding Mode**:
 
 - **SQLite (direct onboarding):** When interactive CLI preparation has not been run, Onboarding Mode offers **only SQLite** (fail-closed rejection of SQL Server). A non-existent `.db` file is created and migrated automatically on completion.
 - **SQL Server / IIS (DDL vs. DML separation):** Before opening `/onboarding/` on an IIS host, a DevOps user with SQL Server DDL privileges (`CREATE`/`ALTER`/`DROP`) runs the built-in CLI subcommands directly from the deployed `DotVault.Server` binaries (no SDK or source required):
@@ -215,10 +216,10 @@ When `.env.{Environment}` is absent, `DOTVAULT_INITIALIZED` is not `true`, and r
   .\DotVault.Server.exe install --config dotvault.install.env
   ```
   Once prepared for `SqlServer`, Onboarding Mode **locks** Database Provider to `SqlServer`, pre-fills verified non-secret defaults, and prompts for the least-privilege runtime (DML-only) connection string.
-- Visit `/` (redirects to `/onboarding/`) and enter the one-time 256-bit setup token written to `.onboarding-token` (narrow NTFS ACL / `0600`) or supplied via `DOTVAULT_ONBOARDING_TOKEN`.
-- On completion, onboarding writes `.env.{Environment}` (including `DOTVAULT_INITIALIZED=true`), deletes `.onboarding-token` and `.dotvault-prepared.json`, and triggers graceful shutdown so IIS/supervisors cold-start Normal Mode on the next request. In Normal Mode, onboarding routes and static assets are never mounted (`404`).
+- Visit `/` (redirects to `/onboarding/`) and enter the one-time 256-bit setup token written to `.onboarding-token` (narrow NTFS ACL / `0600`) or supplied via `DOTVAULT_SERVER_ONBOARDING_TOKEN`.
+- On completion, onboarding writes `.env.{Environment}` (including `DOTVAULT_SERVER_INITIALIZED=true`), deletes `.onboarding-token` and `.dotvault-prepared.json`, and triggers graceful shutdown so IIS/supervisors cold-start Normal Mode on the next request. In Normal Mode, onboarding routes and static assets are never mounted (`404`).
 - **Normal Mode startup schema gate:** Normal Mode verifies schema compatibility at startup (read-only `__EFMigrationsHistory` check) and fails fast if migrations are pending or if the database is ahead of the deployed binary.
-- **Sub-path hosting** (e.g., `https://stage.host.com/DotVault` under IIS Virtual Applications or reverse proxies): configure `DOTVAULT_PATH_BASE` (`DotVault:Server:PathBase` / `ASPNETCORE_PATHBASE`) or enable `ForwardedHeaders` (`DOTVAULT_FORWARDED_HEADERS_ENABLED=true`) with explicit `KnownProxies`/`KnownNetworks` so `X-Forwarded-For`, `X-Forwarded-Proto`, and `X-Forwarded-Prefix` are honored fail-closed.
+- **Sub-path hosting** (e.g., `https://stage.host.com/DotVault` under IIS Virtual Applications or reverse proxies): configure `DOTVAULT_SERVER_PATH_BASE` (`DotVault:Server:PathBase` / `ASPNETCORE_PATHBASE`) or enable `ForwardedHeaders` (`DOTVAULT_SERVER_FORWARDED_HEADERS_ENABLED=true`) with explicit `KnownProxies`/`KnownNetworks` so `X-Forwarded-For`, `X-Forwarded-Proto`, and `X-Forwarded-Prefix` are honored fail-closed (see [Bootstrap, Hosting & Onboarding](#bootstrap-hosting--onboarding)).
 
 ## Operator CLI (`dotvault`)
 
@@ -234,7 +235,7 @@ dotvault profile list
 dotvault profile use prod
 dotvault profile test staging
 
-# 2. Target a specific server instance per command (--profile) or per shell ($env:DOTVAULT_PROFILE)
+# 2. Target a specific server instance per command (--profile) or per shell ($env:DOTVAULT_CLI_PROFILE)
 dotvault context init GreeNova.OpsBackend --description "Operations backend" --profile staging
 dotvault context list --profile staging
 dotvault clients add --context GreeNova.OpsBackend --client ops-backend --ip "10.0.0.5,192.168.1.0/24" --profile staging
@@ -248,6 +249,8 @@ dotvault secrets push .\secrets.json --env Staging --profile staging
 dotvault env apply --context GreeNova.OpsBackend --env Staging --source .\ops-staging.env --scope User --delete-source
 dotvault env apply --context GreeNova.OpsBackend --env Production --source .\ops-prod.env --scope Machine --export powershell
 ```
+
+See [DotVault.Cli Environment Variables](#dotvaultcli) for `DOTVAULT_CLI_*` overrides and [DotVault.Client Environment Variables](#dotvaultclient) for the `DV_*` variables provisioned by `env apply`.
 
 ## EF Core Migrations (Deployed Binary CLI & Design-Time)
 
@@ -272,6 +275,108 @@ dotnet ef database update --project src/DotVault.Server --context SqliteDotVault
 dotnet ef migrations add <Name> --project src/DotVault.Server --context SqlServerDotVaultDbContext --output-dir Data/Persistence/Migrations/SqlServer
 dotnet ef database update --project src/DotVault.Server --context SqlServerDotVaultDbContext
 ```
+
+## Environment Variables
+
+Complete reference for DotVault's `DOTVAULT_SERVER_*` (server), `DOTVAULT_CLI_*` (operator CLI), and `DV_*` (runtime client SDK) environment variables.
+
+### DotVault.Server
+
+`DotVault.Server` reads these variables from `.env`, `.env.{Environment}`, and process environment variables (see [Configuration Precedence](#configuration-precedence)). Any `DotVault:Server:*` or `ConnectionStrings:*` setting can also be overridden using standard ASP.NET Core double-underscore syntax (`DotVault__Server__*`). For `DOTVAULT_SERVER_OAUTH_*` settings, see [OAuth / OIDC Server Configuration](#server-configuration).
+
+#### Bootstrap, Hosting & Onboarding
+
+| Variable | Config Path | Default | Description |
+|---|---|---|---|
+| `DOTVAULT_SERVER_{ENVIRONMENT}_CONFIGURATION` | *(bootstrap only)* | App base / content root | External directory containing `.env*`, `appsettings.{Env}.json`, `.onboarding-token`, `.dotvault-prepared.json`, and default `.keys/keks.db`. `{ENVIRONMENT}` is uppercased from `ASPNETCORE_ENVIRONMENT` / `DOTNET_ENVIRONMENT` (default `PRODUCTION`). Fails fast if the directory does not exist. |
+| `DOTVAULT_SERVER_INITIALIZED` | *(bootstrap only)* | `false` | Set to `true` to boot directly into Normal Mode when `.env.{Environment}` is absent (e.g., containers or env-only deployments). Written automatically by onboarding. |
+| `DOTVAULT_SERVER_ONBOARDING_TOKEN` | *(onboarding only)* | Auto-generated `.onboarding-token` | Pre-configured setup token for Onboarding Mode (`>= 16` characters); overrides generating `.onboarding-token`. |
+| `DOTVAULT_SERVER_PATH_BASE` | `DotVault:Server:PathBase` | *(empty)* | Optional URL sub-path prefix (e.g., `/DotVault`) for IIS Virtual Applications or reverse proxies. Takes precedence over `ASPNETCORE_PATHBASE`. |
+| `DOTVAULT_SERVER_FORWARDED_HEADERS_ENABLED` | `DotVault:Server:Auth:ForwardedHeaders:Enabled` | `false` | Enables `X-Forwarded-For`, `X-Forwarded-Proto`, and `X-Forwarded-Prefix` (fail-closed; requires explicit `KnownProxies` / `KnownNetworks`). |
+| `DotVault__Server__Auth__ForwardedHeaders__KnownProxies__{n}` | `DotVault:Server:Auth:ForwardedHeaders:KnownProxies:{n}` | *(empty)* | Zero-indexed (`__0`, `__1`, ...) trusted reverse-proxy IP addresses when forwarded headers are enabled. |
+| `DotVault__Server__Auth__ForwardedHeaders__KnownNetworks__{n}` | `DotVault:Server:Auth:ForwardedHeaders:KnownNetworks:{n}` | *(empty)* | Zero-indexed (`__0`, `__1`, ...) trusted reverse-proxy CIDRs (e.g., `172.28.0.0/24`) when forwarded headers are enabled. |
+| `DOTVAULT_SERVER_EXTRA_CA_CERT` | *(Docker entrypoint only)* | *(empty)* | Path inside the container to an additional PEM root CA certificate merged with system CAs into `SSL_CERT_FILE`. Fails closed if missing or unreadable. |
+
+#### Database & Caching
+
+| Variable | Config Path | Default | Description |
+|---|---|---|---|
+| `DOTVAULT_SERVER_DB_PROVIDER` | `DotVault:Server:Database:Provider` | `Sqlite` | Database provider: `Sqlite` or `SqlServer`. Also read by `DotVault.Server database migrate` (fallback to `--provider` / `--config`) and `install`. |
+| `DOTVAULT_SERVER_DB_CONNECTION_STRING` | `ConnectionStrings:DotVault.Server.Data.Persistence.DotVaultDbContext` | *(required in Normal Mode)* | Runtime database connection string. Also read by EF Core design-time factories and as a fallback inside `database migrate --config` files. |
+| `DOTVAULT_SERVER_CACHE_SECRET_TTL_MINUTES` | `DotVault:Server:Cache:SecretTtlMinutes` | `15` | In-memory decrypted secret TTL in minutes (`1`–`1440`; dynamically clamped to active KEK expiration). |
+
+#### Key Management (KMS)
+
+| Variable | Config Path | Default | Description |
+|---|---|---|---|
+| `DOTVAULT_SERVER_KMS_TYPE` | `DotVault:Server:KeyManagement:Type` | `DotVault.KeyManagement.DPAPIEncodedKeyProvider,DotVault.Server` | Assembly-qualified `IKeyManagementProvider` type. Built-in cross-platform alternative: `DotVault.KeyManagement.MasterKeyEncodedKeyProvider,DotVault.Server`. |
+| `DOTVAULT_SERVER_KMS_KEK_LIFETIME_DAYS` | `DotVault:Server:KeyManagement:KekLifetimeDays` | `90` | KEK rotation lifetime in days (`>= 1`). |
+| `DOTVAULT_SERVER_KMS_PATH` | `DotVault:Server:KeyManagement:Options:Path` | Config directory (or `AppContext.BaseDirectory`) | Base directory where `.keys/keks.db` is stored. |
+| `DOTVAULT_SERVER_KMS_MASTER_KEY` | `DotVault:Server:KeyManagement:Options:MasterKey` | *(empty)* | Base64-encoded 256-bit (32-byte) master key for `MasterKeyEncodedKeyProvider`. Mutually exclusive with `DOTVAULT_SERVER_KMS_MASTER_KEY_FILE` (fails fast if both or neither are set). |
+| `DOTVAULT_SERVER_KMS_MASTER_KEY_FILE` | `DotVault:Server:KeyManagement:Options:MasterKeyFile` | *(empty)* | Path to a UTF-8 file containing the base64 32-byte master key for `MasterKeyEncodedKeyProvider`. Mutually exclusive with `DOTVAULT_SERVER_KMS_MASTER_KEY`. |
+
+#### Wire Payload Transport Encryption
+
+| Variable | Config Path | Default | Description |
+|---|---|---|---|
+| `DOTVAULT_SERVER_TRANSPORT_ENCRYPTION_MODE` | `DotVault:Server:TransportEncryption:Mode` | `Optional` | `Optional` (encrypts when requested, plaintext fallback allowed) or `Required` (rejects unencrypted secret reads/writes with `400 TransportEncryptionRequired`). |
+| `DOTVAULT_SERVER_TRANSPORT_KEY_ROTATION_HOURS` | `DotVault:Server:TransportEncryption:KeyRotationHours` | `24` | Rotation interval in hours (`1`–`720`) for the server's in-memory write-transport RSA keypair. |
+| `DOTVAULT_SERVER_TRANSPORT_KEY_GRACE_MINUTES` | `DotVault:Server:TransportEncryption:KeyGraceMinutes` | `15` | Grace window in minutes (`0`–`1440`) accepting write payloads encrypted with the previous rotated key. |
+
+#### Server CLI (`prepare` / `install` / `database migrate`)
+
+| Variable | Scope | Required | Description |
+|---|---|---|---|
+| `DOTVAULT_SERVER_INSTALL_DB_CONNECTION_STRING` | `database migrate` (process env & `--config`), `install` (`dotvault.install.env`) | Yes (unless `--connection` is passed to `database migrate`) | Elevated DDL-privileged connection string used to apply EF Core migrations. Never persisted by `install`. |
+| `DOTVAULT_SERVER_RUNTIME_DB_CONNECTION_STRING` | `install` (`dotvault.install.env` only) | Optional | Least-privilege DML connection string verified for connectivity and read access after migration. Never persisted. |
+| `DOTVAULT_SERVER_CONFIG_DIR` | `install` (`dotvault.install.env` only) | Yes | External configuration directory where `.env.{Environment}` and `.dotvault-prepared.json` live (must match `DOTVAULT_SERVER_{ENVIRONMENT}_CONFIGURATION`). |
+| `DOTVAULT_SERVER_ENVIRONMENT` | `install` (`dotvault.install.env` only) | Yes | Target ASP.NET Core environment name (e.g., `Production`, `Staging`). |
+
+### DotVault.Client
+
+Used by `DotVaultClientSettingsBuilder.FromEnvironment(...)`, `.NET Framework` `DotVaultConfigurationBuilder`, and `.NET 8+` `AddDotVault(...)` (and provisioned by `dotvault env apply`):
+
+- **Segment sanitization:** `{CTX}` (context name) and `{ENV}` (environment name) are uppercased with `.` and `-` replaced by `_` (for example, `GreeNova.OpsBackend` -> `GREENOVA_OPSBACKEND`, `pre-prod` -> `PRE_PROD`). If the sanitized variable is unset, the unsanitized uppercase form is checked as a fallback.
+- **Environment resolution:** `{ENV}` resolves from explicit code/XML configuration -> `ASPNETCORE_ENVIRONMENT` -> `DOTNET_ENVIRONMENT`. For remote lookups it defaults to `Production`; for `LOCAL_SECRETS` an unset environment remains empty.
+- **Precedence (high to low):**
+  - `ENDPOINT_URL`, `OAUTH_TOKEN_URL`, `OAUTH_SCOPES`: explicit code/XML override -> `DV_{CTX}_{ENV}_*` -> `DV_{ENV}_*`.
+  - `OAUTH_CLIENT_ID` & `OAUTH_CLIENT_SECRET` (**atomic pair**): explicit code/XML override -> `DV_{CTX}_{ENV}_*` -> `DV_{CTX}_*` (context-scoped across environments) -> `DV_{ENV}_*` (environment-wide host default). If *either* `OAUTH_CLIENT_ID` or `OAUTH_CLIENT_SECRET` is set at a higher tier, resolution stops at that tier and fails fast if the other half is missing (credentials are never mixed across tiers).
+
+| Variable | Fallback Chain | Description |
+|---|---|---|
+| `DV_{CTX}_{ENV}_ENDPOINT_URL` | `DV_{ENV}_ENDPOINT_URL` | DotVault server base URL (supports sub-paths, e.g., `https://stage.host.com/DotVault`). Required in remote mode unless configured in code/XML. |
+| `DV_{CTX}_{ENV}_OAUTH_TOKEN_URL` | `DV_{ENV}_OAUTH_TOKEN_URL` | OAuth 2.0 `client_credentials` token endpoint URL. |
+| `DV_{CTX}_{ENV}_OAUTH_CLIENT_ID` | `DV_{CTX}_OAUTH_CLIENT_ID` -> `DV_{ENV}_OAUTH_CLIENT_ID` | OAuth `client_id` (resolved atomically with `OAUTH_CLIENT_SECRET`). Use `DV_{ENV}_OAUTH_CLIENT_*` only on dedicated hosts or with a shared least-privilege `ContextClient` (never an `AdminClient`). |
+| `DV_{CTX}_{ENV}_OAUTH_CLIENT_SECRET` | `DV_{CTX}_OAUTH_CLIENT_SECRET` -> `DV_{ENV}_OAUTH_CLIENT_SECRET` | OAuth `client_secret` (resolved atomically with `OAUTH_CLIENT_ID`). |
+| `DV_{CTX}_{ENV}_OAUTH_SCOPES` | `DV_{ENV}_OAUTH_SCOPES` | Optional space-delimited OAuth scopes. |
+| `DV_{CTX}_{ENV}_LOCAL_SECRETS` | `DV_{CTX}_LOCAL_SECRETS` *(only when `{ENV}` is empty)* | Path to a local JSON secrets file for offline development (bypasses remote endpoint and OAuth). **Strictly environment-gated:** honored only when the effective environment is `Local`, `Development`, or empty; ignored in `Staging`, `Production`, and all other environments. |
+
+Example for context `GreeNova.OpsBackend` in `Production` (sharing host-level defaults across apps on the same server):
+
+```dotenv
+# Shared environment-wide defaults
+DV_PRODUCTION_ENDPOINT_URL=https://vault.prod.internal
+DV_PRODUCTION_OAUTH_TOKEN_URL=https://idp.prod.internal/oauth2/token
+
+# Context-specific credentials
+DV_GREENOVA_OPSBACKEND_PRODUCTION_OAUTH_CLIENT_ID=ops-backend
+DV_GREENOVA_OPSBACKEND_PRODUCTION_OAUTH_CLIENT_SECRET=<client-secret>
+```
+
+### DotVault.Cli
+
+Target resolution precedence (high to low): **CLI flags** (`--profile`, `--endpoint`, `--token`) -> **`DOTVAULT_CLI_*` environment variables** -> **single selected profile** in `profiles.json` (never falls back across profiles).
+
+| Variable | Default / Fallback | Description |
+|---|---|---|
+| `DOTVAULT_CLI_CONFIG_DIR` | `~/.dotvault` (`%USERPROFILE%\.dotvault`) | Directory storing `profiles.json`. |
+| `DOTVAULT_CLI_PROFILE` | Saved default profile | Selects the active named server profile (overridden by `--profile`). |
+| `DOTVAULT_CLI_ENDPOINT_URL` | Selected profile `endpointUrl` | Target DotVault server base URL (overridden by `--endpoint`). |
+| `DOTVAULT_CLI_ACCESS_TOKEN` | *(none)* | Pre-acquired OAuth Bearer JWT (overridden by `--token`); skips OAuth `client_credentials` token exchange. |
+| `DOTVAULT_CLI_OAUTH_TOKEN_URL` | Selected profile `tokenUrl` | OAuth 2.0 `client_credentials` token endpoint URL. |
+| `DOTVAULT_CLI_OAUTH_CLIENT_ID` | Selected profile `clientId` | OAuth `client_id` for `client_credentials` login. |
+| `DOTVAULT_CLI_OAUTH_CLIENT_SECRET` | Selected profile DPAPI-protected secret | OAuth `client_secret` for `client_credentials` login (useful in CI runners or non-Windows hosts). |
+| `DOTVAULT_CLI_OAUTH_SCOPES` | Selected profile `scopes` | Optional space-delimited OAuth scopes. |
 
 ## Documentation (`.docs/`)
 

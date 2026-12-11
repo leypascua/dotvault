@@ -16,7 +16,7 @@ public sealed class DatabaseMigrateCommand : IConsoleCommand
             (value, opts) => opts.Provider = value)
         .AddOption("--connection|-c", "DDL-privileged database connection string",
             (value, opts) => opts.Connection = value)
-        .AddOption("--config|-f", "Optional .env file supplying DOTVAULT_DB_PROVIDER and connection string",
+        .AddOption("--config|-f", $"Optional .env file supplying {InstallConfigLoader.DbProviderKey} and connection string",
             (value, opts) => opts.Config = value)
         .AddFlag("--delete-config", "Delete the --config file after migration succeeds",
             (value, opts) => opts.DeleteConfig = value);
@@ -56,11 +56,11 @@ public sealed class DatabaseMigrateCommand : IConsoleCommand
         var conn = FirstNonEmpty(
             options.Connection,
             Lookup(fileValues.Value, InstallConfigLoader.InstallDbConnectionKey),
-            Lookup(fileValues.Value, "DOTVAULT_DB_CONNECTION_STRING"),
+            Lookup(fileValues.Value, ServerEnvVars.DbConnectionString),
             Lookup(env, InstallConfigLoader.InstallDbConnectionKey));
 
         return string.IsNullOrWhiteSpace(conn)
-            ? Error.Validation("MissingConnectionString", "Provide --connection, --config, or DOTVAULT_INSTALL_DB_CONNECTION_STRING.")
+            ? Error.Validation("MissingConnectionString", $"Provide --connection, --config, or {InstallConfigLoader.InstallDbConnectionKey}.")
             : new MigrationTarget(provider.Value, conn);
     }
 

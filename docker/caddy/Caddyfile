@@ -1,4 +1,4 @@
-{$DOTVAULT_HOST:dotvault.dev.greenova.de} {
+{$DOTVAULT_SERVER_HOST:dotvault.dev.greenova.de} {
 	tls internal
 
 	handle /auth/* {

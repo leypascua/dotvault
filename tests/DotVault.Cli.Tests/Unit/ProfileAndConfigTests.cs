@@ -91,7 +91,7 @@ public sealed class ProfileAndConfigTests : IDisposable
         };
         var resolver = new ConnectionConfigResolver(store, key => envVars.GetValueOrDefault(key));
 
-        // DOTVAULT_PROFILE selects prod and NEVER falls back to dev's secret
+        // DOTVAULT_CLI_PROFILE selects prod and NEVER falls back to dev's secret
         var fromEnvProfile = resolver.Resolve(new ConnectionOverrides());
         Assert.True(fromEnvProfile.IsSuccess);
         Assert.Equal("prod", fromEnvProfile.Value.ProfileName);
@@ -100,7 +100,7 @@ public sealed class ProfileAndConfigTests : IDisposable
         Assert.Equal("prod-admin", fromEnvProfile.Value.ClientId);
         Assert.Null(fromEnvProfile.Value.ClientSecret);
 
-        // Explicit --profile overrides DOTVAULT_PROFILE
+        // Explicit --profile overrides DOTVAULT_CLI_PROFILE
         var fromFlag = resolver.Resolve(new ConnectionOverrides(ProfileName: "dev"));
         Assert.True(fromFlag.IsSuccess);
         Assert.Equal("dev", fromFlag.Value.ProfileName);
@@ -131,5 +131,53 @@ public sealed class ProfileAndConfigTests : IDisposable
     public void DotVaultApiClient_CombineUrl_PreservesSubPathHosting(string endpoint, string path, string expected)
     {
         Assert.Equal(expected, DotVaultApiClient.CombineUrl(endpoint, path));
+    }
+
+    [Fact]
+    public void CliEnvironmentVariables_UseConsistentDotVaultCliPrefix()
+    {
+        Assert.Equal("DOTVAULT_CLI_CONFIG_DIR", CliProfileStore.ConfigDirEnvVar);
+        Assert.Equal("DOTVAULT_CLI_PROFILE", ConnectionConfigResolver.ProfileEnvVar);
+        Assert.Equal("DOTVAULT_CLI_ENDPOINT_URL", ConnectionConfigResolver.EndpointEnvVar);
+        Assert.Equal("DOTVAULT_CLI_ACCESS_TOKEN", ConnectionConfigResolver.AccessTokenEnvVar);
+        Assert.Equal("DOTVAULT_CLI_OAUTH_TOKEN_URL", ConnectionConfigResolver.TokenUrlEnvVar);
+        Assert.Equal("DOTVAULT_CLI_OAUTH_CLIENT_ID", ConnectionConfigResolver.ClientIdEnvVar);
+        Assert.Equal("DOTVAULT_CLI_OAUTH_CLIENT_SECRET", ConnectionConfigResolver.ClientSecretEnvVar);
+        Assert.Equal("DOTVAULT_CLI_OAUTH_SCOPES", ConnectionConfigResolver.ScopesEnvVar);
+    }
+
+    [Fact]
+    public void ConnectionConfigResolver_ReadsDotVaultCliOverrides_AndIgnoresLegacyNames()
+    {
+        var legacyOnly = new Dictionary<string, string?> { ["DOTVAULT_ENDPOINT_URL"] = "https://legacy-ignored.local" };
+        var legacyResolver = new ConnectionConfigResolver(new CliProfileStore(_tempDir), k => legacyOnly.GetValueOrDefault(k));
+        Assert.Equal("MissingEndpoint", legacyResolver.Resolve(new ConnectionOverrides()).Error.Code);
+
+        var env = new Dictionary<string, string?>
+        {
+            ["DOTVAULT_CLI_CONFIG_DIR"] = _tempDir,
+            ["DOTVAULT_CLI_ENDPOINT_URL"] = "https://cli.vault.local/DotVault/",
+            ["DOTVAULT_CLI_OAUTH_TOKEN_URL"] = "https://cli.idp.local/token",
+            ["DOTVAULT_CLI_OAUTH_CLIENT_ID"] = "cli-admin",
+            ["DOTVAULT_CLI_OAUTH_CLIENT_SECRET"] = "cli-secret",
+            ["DOTVAULT_CLI_OAUTH_SCOPES"] = "dotvault.admin"
+        };
+        var store = new CliProfileStore(getEnv: k => env.GetValueOrDefault(k));
+        var resolver = new ConnectionConfigResolver(store, k => env.GetValueOrDefault(k));
+
+        var oauth = resolver.Resolve(new ConnectionOverrides());
+        Assert.True(oauth.IsSuccess);
+        Assert.Equal(Path.Combine(Path.GetFullPath(_tempDir), CliProfileStore.ProfilesFileName), store.ProfilesFilePath);
+        Assert.Equal("https://cli.vault.local/DotVault", oauth.Value.EndpointUrl);
+        Assert.Equal("https://cli.idp.local/token", oauth.Value.TokenUrl);
+        Assert.Equal("cli-admin", oauth.Value.ClientId);
+        Assert.Equal("cli-secret", oauth.Value.ClientSecret);
+        Assert.Equal("dotvault.admin", oauth.Value.Scopes);
+
+        env["DOTVAULT_CLI_ACCESS_TOKEN"] = "cli-jwt-token";
+        var tokenMode = resolver.Resolve(new ConnectionOverrides());
+        Assert.True(tokenMode.IsSuccess);
+        Assert.Equal("cli-jwt-token", tokenMode.Value.AccessToken);
+        Assert.Null(tokenMode.Value.ClientSecret);
     }
 }

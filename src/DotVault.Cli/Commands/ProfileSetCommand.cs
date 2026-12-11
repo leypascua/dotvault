@@ -98,7 +98,7 @@ public sealed class ProfileSetCommand(CliProfileStore store, IConsolePrompt prom
 
         if (existingProtected is null && tokenUrl is not null && clientId is not null && prompt.IsInteractive)
         {
-            var entered = prompt.ReadSecret("OAuth client secret (leave empty to supply via DOTVAULT_OAUTH_CLIENT_SECRET): ");
+            var entered = prompt.ReadSecret($"OAuth client secret (leave empty to supply via {ConnectionConfigResolver.ClientSecretEnvVar}): ");
             if (!string.IsNullOrEmpty(entered))
                 return RestrictedFileStore.ProtectSecret(entered);
         }

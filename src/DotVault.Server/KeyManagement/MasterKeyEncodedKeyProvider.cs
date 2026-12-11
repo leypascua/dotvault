@@ -98,11 +98,11 @@ public sealed class MasterKeyEncodedKeyProvider : IKeyManagementProvider, IDispo
 
         if (inlineKey is not null && keyFilePath is not null)
             throw new InvalidOperationException(
-                "Configure only one master key source: either DOTVAULT_KMS_MASTER_KEY or DOTVAULT_KMS_MASTER_KEY_FILE, not both.");
+                $"Configure only one master key source: either {ServerEnvVars.KmsMasterKey} or {ServerEnvVars.KmsMasterKeyFile}, not both.");
 
         if (inlineKey is null && keyFilePath is null)
             throw new InvalidOperationException(
-                "MasterKeyEncodedKeyProvider requires DOTVAULT_KMS_MASTER_KEY or DOTVAULT_KMS_MASTER_KEY_FILE.");
+                $"MasterKeyEncodedKeyProvider requires {ServerEnvVars.KmsMasterKey} or {ServerEnvVars.KmsMasterKeyFile}.");
 
         var rawBase64 = keyFilePath is not null ? ReadMasterKeyFromFile(keyFilePath) : inlineKey!;
         return DecodeMasterKey(rawBase64);

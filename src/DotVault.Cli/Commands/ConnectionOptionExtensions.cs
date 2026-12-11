@@ -73,11 +73,11 @@ public class ConnectionOptionsBase
 public static class ConnectionOptionExtensions
 {
     public static IConsoleCommandBuilder AddConnectionOptions(this IConsoleCommandBuilder builder) => builder
-        .AddOption("--profile|-p", "Target server profile name (overrides DOTVAULT_PROFILE and saved default)",
+        .AddOption("--profile|-p", $"Target server profile name (overrides {ConnectionConfigResolver.ProfileEnvVar} and saved default)",
             (value, opts) => opts.Profile = value)
-        .AddOption("--endpoint|-u", "Override DotVault server base URL (e.g. https://vault.example.com/DotVault)",
+        .AddOption("--endpoint|-u", $"Override DotVault server base URL (overrides {ConnectionConfigResolver.EndpointEnvVar}, e.g. https://vault.example.com/DotVault)",
             (value, opts) => opts.Endpoint = value)
-        .AddOption("--token", "Use a pre-acquired OAuth Bearer access token (overrides DOTVAULT_ACCESS_TOKEN)",
+        .AddOption("--token", $"Use a pre-acquired OAuth Bearer access token (overrides {ConnectionConfigResolver.AccessTokenEnvVar})",
             (value, opts) => opts.Token = value)
         .AddFlag("--json", "Output machine-readable JSON to stdout",
             (value, opts) => opts.Json = value);

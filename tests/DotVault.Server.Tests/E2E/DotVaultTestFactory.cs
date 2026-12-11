@@ -92,17 +92,17 @@ public sealed class DotVaultTestFactory : WebApplicationFactory<Program>
     {
         var dbPath = Path.Combine(dir, "dotvault.db");
         File.WriteAllText(Path.Combine(dir, ".env.Testing"), $"""
-            DOTVAULT_DB_CONNECTION_STRING=Data Source={dbPath}
-            OAUTH_METADATA_ADDRESS={TestOidcServer.MetadataAddress}
-            OAUTH_ISSUER={TestOidcServer.Issuer}
-            DOTVAULT_KEYS_BASE={dir}
-            DOTVAULT_TRANSPORT_ENCRYPTION_MODE={transportEncryptionMode}
+            DOTVAULT_SERVER_DB_CONNECTION_STRING=Data Source={dbPath}
+            DOTVAULT_SERVER_OAUTH_METADATA_ADDRESS={TestOidcServer.MetadataAddress}
+            DOTVAULT_SERVER_OAUTH_ISSUER={TestOidcServer.Issuer}
+            DOTVAULT_SERVER_KMS_PATH={dir}
+            DOTVAULT_SERVER_TRANSPORT_ENCRYPTION_MODE={transportEncryptionMode}
             """);
 
         File.WriteAllText(Path.Combine(dir, "appsettings.json"), """
             {
               "ConnectionStrings": {
-                "DotVault.Server.Data.Persistence.DotVaultDbContext": "${DOTVAULT_DB_CONNECTION_STRING}"
+                "DotVault.Server.Data.Persistence.DotVaultDbContext": "${DOTVAULT_SERVER_DB_CONNECTION_STRING}"
               },
               "DotVault": {
                 "Server": {
@@ -110,9 +110,9 @@ public sealed class DotVaultTestFactory : WebApplicationFactory<Program>
                   "Cache": { "SecretTtlMinutes": 15 },
                   "Auth": {
                     "OAuth": {
-                      "MetadataAddress": "${OAUTH_METADATA_ADDRESS}",
-                      "Issuer": "${OAUTH_ISSUER}",
-                      "Audience": "${OAUTH_AUDIENCE:-dotvault-api}",
+                      "MetadataAddress": "${DOTVAULT_SERVER_OAUTH_METADATA_ADDRESS}",
+                      "Issuer": "${DOTVAULT_SERVER_OAUTH_ISSUER}",
+                      "Audience": "${DOTVAULT_SERVER_OAUTH_AUDIENCE:-dotvault-api}",
                       "RolesClaim": "roles",
                       "AdminRole": "dotvault.admin",
                       "ClientIdClaim": "azp",
@@ -122,10 +122,10 @@ public sealed class DotVaultTestFactory : WebApplicationFactory<Program>
                   "KeyManagement": {
                     "Type": "DotVault.KeyManagement.DPAPIEncodedKeyProvider,DotVault.Server",
                     "KekLifetimeDays": 90,
-                    "Options": { "Path": "${DOTVAULT_KEYS_BASE}" }
+                    "Options": { "Path": "${DOTVAULT_SERVER_KMS_PATH}" }
                   },
                   "TransportEncryption": {
-                    "Mode": "${DOTVAULT_TRANSPORT_ENCRYPTION_MODE:-Optional}",
+                    "Mode": "${DOTVAULT_SERVER_TRANSPORT_ENCRYPTION_MODE:-Optional}",
                     "KeyRotationHours": 24,
                     "KeyGraceMinutes": 15
                   }

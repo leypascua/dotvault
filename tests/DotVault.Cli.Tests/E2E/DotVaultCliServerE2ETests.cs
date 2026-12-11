@@ -91,7 +91,7 @@ public sealed class DotVaultCliServerE2ETests : IAsyncLifetime
         Assert.Equal(0, testProd.ExitCode);
         Assert.Contains(_prodServer.PublicBaseUrl, testProd.StdOut, StringComparison.Ordinal);
 
-        // 2. Context isolation across staging (default) vs prod (--profile & DOTVAULT_PROFILE)
+        // 2. Context isolation across staging (default) vs prod (--profile & DOTVAULT_CLI_PROFILE)
         var initStagingCtx = await RunCliAsync(cliConfigDir, httpClient, envVars, recordedHostEnv,
             "context", "init", "GreeNova.OpsBackend", "--description", "Ops backend on staging");
         Assert.Equal(0, initStagingCtx.ExitCode);
@@ -108,7 +108,7 @@ public sealed class DotVaultCliServerE2ETests : IAsyncLifetime
         Assert.Contains("GreeNova.OpsBackend", stagingContexts.StdOut, StringComparison.Ordinal);
         Assert.DoesNotContain("ProdOnly.Service", stagingContexts.StdOut, StringComparison.Ordinal);
 
-        // Switching terminal via DOTVAULT_PROFILE targets prod without changing saved default
+        // Switching terminal via DOTVAULT_CLI_PROFILE targets prod without changing saved default
         envVars[ConnectionConfigResolver.ProfileEnvVar] = "prod";
         var prodContexts = await RunCliAsync(cliConfigDir, httpClient, envVars, recordedHostEnv, "context", "list", "--json");
         Assert.Equal(0, prodContexts.ExitCode);
@@ -518,18 +518,18 @@ public sealed class DotVaultCliServerE2ETests : IAsyncLifetime
         private void WriteServerConfig()
         {
             File.WriteAllText(Path.Combine(_tempDir, $".env.{_envName}"), string.Join(Environment.NewLine,
-                "DOTVAULT_INITIALIZED=true",
-                "DOTVAULT_DB_PROVIDER=Sqlite",
-                $"DOTVAULT_DB_CONNECTION_STRING=Data Source={_dbPath}",
-                $"DOTVAULT_PATH_BASE={_pathBase}",
-                $"OAUTH_METADATA_ADDRESS={Issuer}/.well-known/openid-configuration",
-                $"OAUTH_ISSUER={Issuer}",
-                "OAUTH_AUDIENCE=dotvault-api",
-                "OAUTH_ROLES_CLAIM=roles",
-                "OAUTH_ADMIN_ROLE=dotvault.admin",
-                "OAUTH_CLIENT_ID_CLAIM=azp",
-                "OAUTH_REQUIRE_HTTPS_METADATA=false",
-                $"DOTVAULT_KMS_PATH={_tempDir}"));
+                "DOTVAULT_SERVER_INITIALIZED=true",
+                "DOTVAULT_SERVER_DB_PROVIDER=Sqlite",
+                $"DOTVAULT_SERVER_DB_CONNECTION_STRING=Data Source={_dbPath}",
+                $"DOTVAULT_SERVER_PATH_BASE={_pathBase}",
+                $"DOTVAULT_SERVER_OAUTH_METADATA_ADDRESS={Issuer}/.well-known/openid-configuration",
+                $"DOTVAULT_SERVER_OAUTH_ISSUER={Issuer}",
+                "DOTVAULT_SERVER_OAUTH_AUDIENCE=dotvault-api",
+                "DOTVAULT_SERVER_OAUTH_ROLES_CLAIM=roles",
+                "DOTVAULT_SERVER_OAUTH_ADMIN_ROLE=dotvault.admin",
+                "DOTVAULT_SERVER_OAUTH_CLIENT_ID_CLAIM=azp",
+                "DOTVAULT_SERVER_OAUTH_REQUIRE_HTTPS_METADATA=false",
+                $"DOTVAULT_SERVER_KMS_PATH={_tempDir}"));
 
             var serverAppSettings = Path.GetFullPath(Path.Combine(
                 AppContext.BaseDirectory, "..", "..", "..", "..", "..", "src", "DotVault.Server", "appsettings.json"));

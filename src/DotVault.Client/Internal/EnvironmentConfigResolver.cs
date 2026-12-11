@@ -61,13 +61,37 @@ internal static class EnvironmentConfigResolver
 
         var endpoint = ResolveSetting(context, remoteEnv, "ENDPOINT_URL", includeEnvDefault: true, reader);
         var tokenUrl = ResolveSetting(context, remoteEnv, "OAUTH_TOKEN_URL", includeEnvDefault: true, reader);
-        var clientId = ResolveSetting(context, remoteEnv, "OAUTH_CLIENT_ID", includeEnvDefault: false, reader);
-        var clientSecret = ResolveSetting(context, remoteEnv, "OAUTH_CLIENT_SECRET", includeEnvDefault: false, reader);
+        var (clientId, clientSecret) = ResolveClientCredentials(context, remoteEnv, reader);
         var scope = ResolveSetting(context, remoteEnv, "OAUTH_SCOPES", includeEnvDefault: true, reader);
 
         return new ResolvedEnvironmentConfig(
             effectiveEnv, remoteEnv, localSecrets, endpoint, tokenUrl, clientId, clientSecret, scope);
     }
+
+    private static (string? ClientId, string? ClientSecret) ResolveClientCredentials(
+        string? context,
+        string environment,
+        Func<string, string?> reader)
+    {
+        if (!string.IsNullOrWhiteSpace(context))
+        {
+            var scoped = LookupPair(suffix => LookupContextAndEnv(context!, environment, suffix, reader));
+            if (HasAny(scoped))
+                return scoped;
+
+            var contextWide = LookupPair(suffix => LookupContextOnly(context!, suffix, reader));
+            if (HasAny(contextWide))
+                return contextWide;
+        }
+
+        return LookupPair(suffix => LookupEnvOnly(environment, suffix, reader));
+    }
+
+    private static (string? ClientId, string? ClientSecret) LookupPair(Func<string, string?> lookup) =>
+        (lookup("OAUTH_CLIENT_ID"), lookup("OAUTH_CLIENT_SECRET"));
+
+    private static bool HasAny((string? ClientId, string? ClientSecret) pair) =>
+        pair.ClientId is not null || pair.ClientSecret is not null;
 
     private static string? ResolveSetting(
         string? context,

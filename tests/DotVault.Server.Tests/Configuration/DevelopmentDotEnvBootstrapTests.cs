@@ -89,8 +89,8 @@ public sealed class DevelopmentDotEnvBootstrapTests : IDisposable
         var baseDir = Path.Combine(workspaceRoot, "src", "DotVault.Cli", "bin", "Debug", "net10.0");
         Directory.CreateDirectory(baseDir);
         File.WriteAllText(Path.Combine(workspaceRoot, "DotVault.slnx"), "<Solution />");
-        File.WriteAllText(Path.Combine(workspaceRoot, ".env"), "DOTVAULT_ENDPOINT_URL=https://root.local\nDOTVAULT_PROFILE=root\n");
-        File.WriteAllText(Path.Combine(baseDir, ".env.Development"), "DOTVAULT_PROFILE=cli-local\n");
+        File.WriteAllText(Path.Combine(workspaceRoot, ".env"), "DOTVAULT_CLI_ENDPOINT_URL=https://root.local\nDOTVAULT_CLI_PROFILE=root\n");
+        File.WriteAllText(Path.Combine(baseDir, ".env.Development"), "DOTVAULT_CLI_PROFILE=cli-local\n");
 
         var env = new Dictionary<string, string>(StringComparer.Ordinal)
         {
@@ -103,8 +103,8 @@ public sealed class DevelopmentDotEnvBootstrapTests : IDisposable
             key => env.TryGetValue(key, out var val) ? val : null,
             (key, val) => env[key] = val);
 
-        Assert.Equal("https://root.local", env["DOTVAULT_ENDPOINT_URL"]);
-        Assert.Equal("cli-local", env["DOTVAULT_PROFILE"]);
+        Assert.Equal("https://root.local", env["DOTVAULT_CLI_ENDPOINT_URL"]);
+        Assert.Equal("cli-local", env["DOTVAULT_CLI_PROFILE"]);
     }
 
     [Theory]

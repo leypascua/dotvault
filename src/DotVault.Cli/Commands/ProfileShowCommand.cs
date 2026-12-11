@@ -8,7 +8,7 @@ public sealed class ProfileShowCommand(ConnectionConfigResolver resolver) : ICon
 {
     public void Configure(IConsoleCommandBuilder command) => command
         .SetName("profile", "show", "Show details for the active or specified DotVault server profile")
-        .AddArgument("name", "Optional profile name (defaults to DOTVAULT_PROFILE or active default)",
+        .AddArgument("name", $"Optional profile name (defaults to {ConnectionConfigResolver.ProfileEnvVar} or active default)",
             (value, opts) => opts.Name = value, isRequired: false)
         .AddFlag("--json", "Output machine-readable JSON to stdout",
             (value, opts) => opts.Json = value);

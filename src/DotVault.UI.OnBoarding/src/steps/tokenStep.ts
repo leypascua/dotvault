@@ -31,7 +31,7 @@ export function renderTokenStep(
     root.appendChild(infoBox);
   } else {
     root.appendChild(
-      createNotice('is-info', 'Setup token is configured via the DOTVAULT_ONBOARDING_TOKEN environment variable.')
+      createNotice('is-info', 'Setup token is configured via the DOTVAULT_SERVER_ONBOARDING_TOKEN environment variable.')
     );
   }
 

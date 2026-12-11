@@ -7,9 +7,9 @@ public sealed record OnboardingHostingConfig(string? PathBase, ForwardedHeadersC
 
 public static class SubPathHostingHelper
 {
-    public const string PathBaseEnvVarName = "DOTVAULT_PATH_BASE";
+    public const string PathBaseEnvVarName = ServerEnvVars.PathBase;
     public const string AspNetCorePathBaseEnvVarName = "ASPNETCORE_PATHBASE";
-    public const string ForwardedHeadersEnabledEnvVarName = "DOTVAULT_FORWARDED_HEADERS_ENABLED";
+    public const string ForwardedHeadersEnabledEnvVarName = ServerEnvVars.ForwardedHeadersEnabled;
 
     public static Result<string?> NormalizePathBase(string? raw)
     {

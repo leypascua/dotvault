@@ -19,17 +19,17 @@ public sealed record InstallConfig(
 
 public static class InstallConfigLoader
 {
-    public const string EnvironmentKey = "DOTVAULT_ENVIRONMENT";
-    public const string ConfigDirKey = "DOTVAULT_CONFIG_DIR";
-    public const string KmsPathKey = "DOTVAULT_KMS_PATH";
-    public const string DbProviderKey = "DOTVAULT_DB_PROVIDER";
-    public const string InstallDbConnectionKey = "DOTVAULT_INSTALL_DB_CONNECTION_STRING";
-    public const string RuntimeDbConnectionKey = "DOTVAULT_RUNTIME_DB_CONNECTION_STRING";
-    public const string OAuthMetadataKey = "OAUTH_METADATA_ADDRESS";
-    public const string OAuthIssuerKey = "OAUTH_ISSUER";
-    public const string OAuthRequireHttpsKey = "OAUTH_REQUIRE_HTTPS_METADATA";
-    public const string PathBaseKey = "DOTVAULT_PATH_BASE";
-    public const string ForwardedHeadersKey = "DOTVAULT_FORWARDED_HEADERS_ENABLED";
+    public const string EnvironmentKey = ServerEnvVars.Environment;
+    public const string ConfigDirKey = ServerEnvVars.ConfigDir;
+    public const string KmsPathKey = ServerEnvVars.KmsPath;
+    public const string DbProviderKey = ServerEnvVars.DbProvider;
+    public const string InstallDbConnectionKey = ServerEnvVars.InstallDbConnectionString;
+    public const string RuntimeDbConnectionKey = ServerEnvVars.RuntimeDbConnectionString;
+    public const string OAuthMetadataKey = ServerEnvVars.OAuthMetadataAddress;
+    public const string OAuthIssuerKey = ServerEnvVars.OAuthIssuer;
+    public const string OAuthRequireHttpsKey = ServerEnvVars.OAuthRequireHttpsMetadata;
+    public const string PathBaseKey = ServerEnvVars.PathBase;
+    public const string ForwardedHeadersKey = ServerEnvVars.ForwardedHeadersEnabled;
 
     public static Result<InstallConfig> LoadFromFile(string filePath)
     {

@@ -4,13 +4,13 @@ namespace DotVault.Cli.Configuration;
 
 public sealed class ConnectionConfigResolver
 {
-    public const string ProfileEnvVar = "DOTVAULT_PROFILE";
-    public const string EndpointEnvVar = "DOTVAULT_ENDPOINT_URL";
-    public const string AccessTokenEnvVar = "DOTVAULT_ACCESS_TOKEN";
-    public const string TokenUrlEnvVar = "DOTVAULT_OAUTH_TOKEN_URL";
-    public const string ClientIdEnvVar = "DOTVAULT_OAUTH_CLIENT_ID";
-    public const string ClientSecretEnvVar = "DOTVAULT_OAUTH_CLIENT_SECRET";
-    public const string ScopesEnvVar = "DOTVAULT_OAUTH_SCOPES";
+    public const string ProfileEnvVar = "DOTVAULT_CLI_PROFILE";
+    public const string EndpointEnvVar = "DOTVAULT_CLI_ENDPOINT_URL";
+    public const string AccessTokenEnvVar = "DOTVAULT_CLI_ACCESS_TOKEN";
+    public const string TokenUrlEnvVar = "DOTVAULT_CLI_OAUTH_TOKEN_URL";
+    public const string ClientIdEnvVar = "DOTVAULT_CLI_OAUTH_CLIENT_ID";
+    public const string ClientSecretEnvVar = "DOTVAULT_CLI_OAUTH_CLIENT_SECRET";
+    public const string ScopesEnvVar = "DOTVAULT_CLI_OAUTH_SCOPES";
 
     private readonly CliProfileStore _store;
     private readonly Func<string, string?> _getEnv;
@@ -84,7 +84,7 @@ public sealed class ConnectionConfigResolver
         var raw = FirstNonEmpty(flagEndpoint, _getEnv(EndpointEnvVar), profileEndpoint);
         if (raw is null)
             return CliError.Configuration("MissingEndpoint",
-                "No DotVault server endpoint is configured. Run 'dotvault profile set <name> --endpoint <url> --default', pass '--endpoint', or set DOTVAULT_ENDPOINT_URL.");
+                $"No DotVault server endpoint is configured. Run 'dotvault profile set <name> --endpoint <url> --default', pass '--endpoint', or set {EndpointEnvVar}.");
 
         return CliInputNormalizer.NormalizeHttpUrl(raw, "Endpoint URL");
     }

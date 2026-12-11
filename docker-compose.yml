@@ -47,7 +47,7 @@ services:
         condition: service_healthy
     environment:
       MSSQL_SA_PASSWORD: "${MSSQL_SA_PASSWORD:?MSSQL_SA_PASSWORD must be set in .env}"
-      DOTVAULT_DB_NAME: "${DOTVAULT_DB_NAME:-DotVault}"
+      DOTVAULT_SERVER_DB_NAME: "${DOTVAULT_SERVER_DB_NAME:-DotVault}"
     entrypoint:
       - /bin/bash
       - -euo
@@ -57,7 +57,7 @@ services:
       - >
         SQLCMD=$$(command -v sqlcmd || echo /opt/mssql-tools18/bin/sqlcmd);
         "$$SQLCMD" -S sqlserver,1433 -U sa -P "$$MSSQL_SA_PASSWORD" -C -b
-        -Q "IF DB_ID(N'$${DOTVAULT_DB_NAME}') IS NULL CREATE DATABASE [$${DOTVAULT_DB_NAME}];"
+        -Q "IF DB_ID(N'$${DOTVAULT_SERVER_DB_NAME}') IS NULL CREATE DATABASE [$${DOTVAULT_SERVER_DB_NAME}];"
     networks:
       - dotvault_net
     restart: "no"
@@ -71,8 +71,8 @@ services:
       sqlserver-db-init:
         condition: service_completed_successfully
     environment:
-      DOTVAULT_DB_PROVIDER: "${DOTVAULT_DB_PROVIDER:-SqlServer}"
-      DOTVAULT_INSTALL_DB_CONNECTION_STRING: "Server=sqlserver,1433;Database=${DOTVAULT_DB_NAME:-DotVault};User Id=sa;Password=${MSSQL_SA_PASSWORD:?MSSQL_SA_PASSWORD must be set in .env};TrustServerCertificate=True;Encrypt=True;"
+      DOTVAULT_SERVER_DB_PROVIDER: "${DOTVAULT_SERVER_DB_PROVIDER:-SqlServer}"
+      DOTVAULT_SERVER_INSTALL_DB_CONNECTION_STRING: "Server=sqlserver,1433;Database=${DOTVAULT_SERVER_DB_NAME:-DotVault};User Id=sa;Password=${MSSQL_SA_PASSWORD:?MSSQL_SA_PASSWORD must be set in .env};TrustServerCertificate=True;Encrypt=True;"
     command:
       - database
       - migrate
@@ -108,7 +108,7 @@ services:
       var-init:
         condition: service_completed_successfully
     environment:
-      DOTVAULT_HOST: "${DOTVAULT_HOST:-dotvault.dev.greenova.de}"
+      DOTVAULT_SERVER_HOST: "${DOTVAULT_SERVER_HOST:-dotvault.dev.greenova.de}"
     ports:
       - "${CADDY_HTTP_PORT:-80}:80"
       - "${CADDY_HTTPS_PORT:-443}:443"
@@ -119,7 +119,7 @@ services:
     networks:
       dotvault_net:
         aliases:
-          - "${DOTVAULT_HOST:-dotvault.dev.greenova.de}"
+          - "${DOTVAULT_SERVER_HOST:-dotvault.dev.greenova.de}"
     restart: unless-stopped
     healthcheck:
       test:
@@ -149,26 +149,26 @@ services:
       caddy:
         condition: service_healthy
     environment:
-      ASPNETCORE_ENVIRONMENT: "${DOTVAULT_ENVIRONMENT:-Development}"
-      DOTVAULT_INITIALIZED: "true"
-      DOTVAULT_DB_PROVIDER: "${DOTVAULT_DB_PROVIDER:-SqlServer}"
-      DOTVAULT_DB_CONNECTION_STRING: "Server=sqlserver,1433;Database=${DOTVAULT_DB_NAME:-DotVault};User Id=sa;Password=${MSSQL_SA_PASSWORD:?MSSQL_SA_PASSWORD must be set in .env};TrustServerCertificate=True;Encrypt=True;"
-      DOTVAULT_KMS_TYPE: "${DOTVAULT_KMS_TYPE:-DotVault.KeyManagement.MasterKeyEncodedKeyProvider,DotVault.Server}"
-      DOTVAULT_KMS_PATH: "/var/dotvault/keys"
-      DOTVAULT_KMS_MASTER_KEY: "${DOTVAULT_KMS_MASTER_KEY:-}"
-      DOTVAULT_KMS_MASTER_KEY_FILE: "${DOTVAULT_KMS_MASTER_KEY_FILE:-}"
-      DOTVAULT_KMS_KEK_LIFETIME_DAYS: "${DOTVAULT_KMS_KEK_LIFETIME_DAYS:-90}"
-      DOTVAULT_CACHE_SECRET_TTL_MINUTES: "${DOTVAULT_CACHE_SECRET_TTL_MINUTES:-15}"
-      OAUTH_METADATA_ADDRESS: "https://${DOTVAULT_HOST:-dotvault.dev.greenova.de}/auth/.well-known/openid-configuration"
-      OAUTH_ISSUER: "https://${DOTVAULT_HOST:-dotvault.dev.greenova.de}/auth"
-      OAUTH_AUDIENCE: "${OAUTH_AUDIENCE:-dotvault-server}"
-      OAUTH_ROLES_CLAIM: "${OAUTH_ROLES_CLAIM:-roles}"
-      OAUTH_ADMIN_ROLE: "${OAUTH_ADMIN_ROLE:-dotvault.Admin}"
-      OAUTH_CLIENT_ID_CLAIM: "${OAUTH_CLIENT_ID_CLAIM:-azp}"
-      OAUTH_REQUIRE_HTTPS_METADATA: "${OAUTH_REQUIRE_HTTPS_METADATA:-true}"
-      DOTVAULT_FORWARDED_HEADERS_ENABLED: "true"
+      ASPNETCORE_ENVIRONMENT: "${DOTVAULT_SERVER_ENVIRONMENT:-Development}"
+      DOTVAULT_SERVER_INITIALIZED: "true"
+      DOTVAULT_SERVER_DB_PROVIDER: "${DOTVAULT_SERVER_DB_PROVIDER:-SqlServer}"
+      DOTVAULT_SERVER_DB_CONNECTION_STRING: "Server=sqlserver,1433;Database=${DOTVAULT_SERVER_DB_NAME:-DotVault};User Id=sa;Password=${MSSQL_SA_PASSWORD:?MSSQL_SA_PASSWORD must be set in .env};TrustServerCertificate=True;Encrypt=True;"
+      DOTVAULT_SERVER_KMS_TYPE: "${DOTVAULT_SERVER_KMS_TYPE:-DotVault.KeyManagement.MasterKeyEncodedKeyProvider,DotVault.Server}"
+      DOTVAULT_SERVER_KMS_PATH: "/var/dotvault/keys"
+      DOTVAULT_SERVER_KMS_MASTER_KEY: "${DOTVAULT_SERVER_KMS_MASTER_KEY:-}"
+      DOTVAULT_SERVER_KMS_MASTER_KEY_FILE: "${DOTVAULT_SERVER_KMS_MASTER_KEY_FILE:-}"
+      DOTVAULT_SERVER_KMS_KEK_LIFETIME_DAYS: "${DOTVAULT_SERVER_KMS_KEK_LIFETIME_DAYS:-90}"
+      DOTVAULT_SERVER_CACHE_SECRET_TTL_MINUTES: "${DOTVAULT_SERVER_CACHE_SECRET_TTL_MINUTES:-15}"
+      DOTVAULT_SERVER_OAUTH_METADATA_ADDRESS: "https://${DOTVAULT_SERVER_HOST:-dotvault.dev.greenova.de}/auth/.well-known/openid-configuration"
+      DOTVAULT_SERVER_OAUTH_ISSUER: "https://${DOTVAULT_SERVER_HOST:-dotvault.dev.greenova.de}/auth"
+      DOTVAULT_SERVER_OAUTH_AUDIENCE: "${DOTVAULT_SERVER_OAUTH_AUDIENCE:-dotvault-server}"
+      DOTVAULT_SERVER_OAUTH_ROLES_CLAIM: "${DOTVAULT_SERVER_OAUTH_ROLES_CLAIM:-roles}"
+      DOTVAULT_SERVER_OAUTH_ADMIN_ROLE: "${DOTVAULT_SERVER_OAUTH_ADMIN_ROLE:-dotvault.Admin}"
+      DOTVAULT_SERVER_OAUTH_CLIENT_ID_CLAIM: "${DOTVAULT_SERVER_OAUTH_CLIENT_ID_CLAIM:-azp}"
+      DOTVAULT_SERVER_OAUTH_REQUIRE_HTTPS_METADATA: "${DOTVAULT_SERVER_OAUTH_REQUIRE_HTTPS_METADATA:-true}"
+      DOTVAULT_SERVER_FORWARDED_HEADERS_ENABLED: "true"
       DotVault__Server__Auth__ForwardedHeaders__KnownNetworks__0: "${DOTVAULT_DOCKER_SUBNET:-172.28.0.0/24}"
-      DOTVAULT_EXTRA_CA_CERT: "/caddy-data/root.crt"
+      DOTVAULT_SERVER_EXTRA_CA_CERT: "/caddy-data/root.crt"
     volumes:
       - ./var/dotvault:/var/dotvault
       - ./var/caddy/data:/caddy-data:ro

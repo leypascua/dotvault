@@ -20,11 +20,11 @@ public sealed class EnvApplyCommand(IEnvironmentVariableWriter envWriter) : ICon
 {
     public void Configure(IConsoleCommandBuilder command) => command
         .SetName("env", "apply", "Provision DV_* environment variables for DotVault.Client apps from a .env file")
-        .AddOption("--env|-e", "Target application environment (e.g. Development, Staging, Production)",
-            (value, opts) => opts.Environment = value, isRequired: true)
+        .AddOption("--env|-e", "Optional target application environment (omit with --context for DV_{CTX}_* defaults)",
+            (value, opts) => opts.Environment = value)
         .AddOption("--source|-s", "Path to source .env file",
             (value, opts) => opts.Source = value, isRequired: true)
-        .AddOption("--context|-c", "Optional DotVault context name (omit for environment-wide DV_{ENV}_* defaults)",
+        .AddOption("--context|-c", "Optional DotVault context name (omit with --env for environment-wide DV_{ENV}_* defaults)",
             (value, opts) => opts.Context = value)
         .AddOption("--scope", "Target environment scope on Windows: User or Machine (default: User)",
             (value, opts) => opts.Scope = value)

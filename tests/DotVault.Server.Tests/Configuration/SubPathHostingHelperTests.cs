@@ -43,11 +43,12 @@ public sealed class SubPathHostingHelperTests
         var config = new ConfigurationBuilder()
             .AddInMemoryCollection(new Dictionary<string, string?>
             {
-                ["DotVault:Server:PathBase"] = "${DOTVAULT_PATH_BASE:-}",
-                ["DotVault:Server:Auth:ForwardedHeaders:Enabled"] = "${DOTVAULT_FORWARDED_HEADERS_ENABLED:-false}",
+                ["DotVault:Server:PathBase"] = "${DOTVAULT_SERVER_PATH_BASE:-}",
+                ["DotVault:Server:Auth:ForwardedHeaders:Enabled"] = "${DOTVAULT_SERVER_FORWARDED_HEADERS_ENABLED:-false}",
                 ["ASPNETCORE_PATHBASE"] = "/FallbackPath",
-                ["DOTVAULT_PATH_BASE"] = "/DotVault/",
-                ["DOTVAULT_FORWARDED_HEADERS_ENABLED"] = "true",
+                ["DOTVAULT_PATH_BASE"] = "/LegacyIgnored",
+                ["DOTVAULT_SERVER_PATH_BASE"] = "/DotVault/",
+                ["DOTVAULT_SERVER_FORWARDED_HEADERS_ENABLED"] = "true",
                 ["DotVault:Server:Auth:ForwardedHeaders:KnownProxies:0"] = "10.0.0.1",
                 ["DotVault:Server:Auth:ForwardedHeaders:KnownNetworks:0"] = "10.10.0.0/16"
             })
@@ -58,6 +59,23 @@ public sealed class SubPathHostingHelperTests
         Assert.True(hosting.ForwardedHeaders.Enabled);
         Assert.Equal(["10.0.0.1"], hosting.ForwardedHeaders.KnownProxies);
         Assert.Equal(["10.10.0.0/16"], hosting.ForwardedHeaders.KnownNetworks);
+    }
+
+    [Fact]
+    public void ResolveForOnboarding_IgnoresLegacyPathBaseAndForwardedHeadersEnvVars()
+    {
+        var config = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["ASPNETCORE_PATHBASE"] = "/FallbackPath",
+                ["DOTVAULT_PATH_BASE"] = "/LegacyIgnored",
+                ["DOTVAULT_FORWARDED_HEADERS_ENABLED"] = "true"
+            })
+            .Build();
+
+        var hosting = SubPathHostingHelper.ResolveForOnboarding(config);
+        Assert.Equal("/FallbackPath", hosting.PathBase);
+        Assert.False(hosting.ForwardedHeaders.Enabled);
     }
 
     [Fact]
@@ -72,11 +90,11 @@ public sealed class SubPathHostingHelperTests
         var serialized = DotEnvWriter.SerializeOnboardingEnv(docWithPath, DateTimeOffset.UnixEpoch);
         Assert.True(serialized.IsSuccess);
         var parsed = DotEnvLoader.Parse(serialized.Value.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries));
-        Assert.Equal("/DotVault", parsed["DOTVAULT_PATH_BASE"]);
+        Assert.Equal("/DotVault", parsed["DOTVAULT_SERVER_PATH_BASE"]);
 
         var docWithoutPath = docWithPath with { PathBase = null };
         var serializedRoot = DotEnvWriter.SerializeOnboardingEnv(docWithoutPath, DateTimeOffset.UnixEpoch);
         Assert.True(serializedRoot.IsSuccess);
-        Assert.DoesNotContain("DOTVAULT_PATH_BASE", serializedRoot.Value, StringComparison.Ordinal);
+        Assert.DoesNotContain("DOTVAULT_SERVER_PATH_BASE", serializedRoot.Value, StringComparison.Ordinal);
     }
 }

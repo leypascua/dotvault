@@ -113,4 +113,51 @@ public sealed class ParsingAndEnvMapperTests : IDisposable
         Assert.Contains(envDefaults.Value.Variables, v => v.TargetName == "DV_STAGING_OAUTH_TOKEN_URL");
         Assert.Contains(envDefaults.Value.Variables, v => v.TargetName == "DV_STAGING_OAUTH_SCOPES");
     }
+
+    [Fact]
+    public void EnvVariableMapper_SupportsContextOnlyScope_AndRejectsEnvOnlyKeys()
+    {
+        var valid = EnvVariableMapper.Map("GreeNova.OpsBackend", null, new Dictionary<string, string>
+        {
+            ["OAUTH_CLIENT_ID"] = "ops-backend",
+            ["OAUTH_CLIENT_SECRET"] = "ops-secret",
+            ["LOCAL_SECRETS"] = "./secrets.json"
+        }, allowUnknown: false);
+
+        Assert.True(valid.IsSuccess);
+        Assert.Empty(valid.Value.Warnings);
+        Assert.Contains(valid.Value.Variables, v => v.TargetName == "DV_GREENOVA_OPSBACKEND_OAUTH_CLIENT_ID");
+        Assert.Contains(valid.Value.Variables, v => v.TargetName == "DV_GREENOVA_OPSBACKEND_OAUTH_CLIENT_SECRET" && v.IsSensitive);
+        Assert.Contains(valid.Value.Variables, v => v.TargetName == "DV_GREENOVA_OPSBACKEND_LOCAL_SECRETS");
+
+        var invalid = EnvVariableMapper.Map("GreeNova.OpsBackend", null, new Dictionary<string, string>
+        {
+            ["ENDPOINT_URL"] = "https://vault.local"
+        }, allowUnknown: false);
+        Assert.True(invalid.IsFailure);
+        Assert.Equal("UnknownEnvKey", invalid.Error.Code);
+    }
+
+    [Fact]
+    public void EnvVariableMapper_AllowsEnvWideCredentialsWithWarning_AndRequiresScope()
+    {
+        var shared = EnvVariableMapper.Map(null, "Production", new Dictionary<string, string>
+        {
+            ["OAUTH_CLIENT_ID"] = "host-client",
+            ["OAUTH_CLIENT_SECRET"] = "host-secret"
+        }, allowUnknown: false);
+
+        Assert.True(shared.IsSuccess);
+        Assert.Contains(shared.Value.Variables, v => v.TargetName == "DV_PRODUCTION_OAUTH_CLIENT_ID");
+        Assert.Contains(shared.Value.Variables, v => v.TargetName == "DV_PRODUCTION_OAUTH_CLIENT_SECRET" && v.IsSensitive);
+        Assert.Single(shared.Value.Warnings);
+        Assert.Contains("DV_PRODUCTION_OAUTH_CLIENT_", shared.Value.Warnings[0], StringComparison.Ordinal);
+
+        var missingScope = EnvVariableMapper.Map(null, null, new Dictionary<string, string>
+        {
+            ["OAUTH_CLIENT_ID"] = "host-client"
+        }, allowUnknown: false);
+        Assert.True(missingScope.IsFailure);
+        Assert.Equal("MissingScope", missingScope.Error.Code);
+    }
 }

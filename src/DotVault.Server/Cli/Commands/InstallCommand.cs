@@ -84,7 +84,7 @@ public sealed class InstallCommand(
         var baseDir = Path.GetFullPath(AppContext.BaseDirectory).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
         var fullConfig = Path.GetFullPath(configDir).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
         if (fullConfig.StartsWith(baseDir, StringComparison.OrdinalIgnoreCase))
-            output.Warn("DOTVAULT_CONFIG_DIR is inside the application deployment directory. Redeploying binaries could wipe .env or .keys/keks.db.");
+            output.Warn("{0} is inside the application deployment directory. Redeploying binaries could wipe .env or .keys/keks.db.", InstallConfigLoader.ConfigDirKey);
     }
 
     private static bool ValidateOptionalKmsPath(string? kmsPath, IConsoleOutput output)
@@ -213,7 +213,7 @@ public sealed class InstallCommand(
         {
             return Error.Validation(
                 "OAuthIssuerMismatch",
-                $"Configured OAUTH_ISSUER '{expectedIssuer.Trim()}' does not match discovered issuer '{response.Issuer}'.");
+                $"Configured {InstallConfigLoader.OAuthIssuerKey} '{expectedIssuer.Trim()}' does not match discovered issuer '{response.Issuer}'.");
         }
 
         return Result.Success(response);
