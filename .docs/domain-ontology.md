@@ -7,7 +7,7 @@ Canonical terms, entity relationships, cryptographic concepts, and state lifecyc
 ```text
 AdminClient [0..*]        (Global admin OAuthClientId + AllowedIpRanges CSV/CIDR + Description?)
 
-VaultContext (e.g., "GreeNova.OpsBackend")
+VaultContext (e.g., "Acme.OrdersApi")
 ├── ContextClient [0..*]  (OAuthClientId + AllowedIpRanges CSV/CIDR)
 └── Secret [0..*]         (Environment + Path + Key, CurrentVersion, DeletedAtUtc?)
     └── SecretVersion [1..*]  (Version 1..N, KekId, WrappedDek, Ciphertext, RewrappedAtUtc?)
@@ -17,10 +17,10 @@ VaultContext (e.g., "GreeNova.OpsBackend")
 
 | Term | Definition |
 |---|---|
-| **VaultContext (`Context`)** | Top-level isolation boundary representing an application or service (e.g., `GreeNova.OpsBackend`). Matched case-insensitively via `NormalizedName`. Owns registered `ContextClient`s and `Secret`s. |
+| **VaultContext (`Context`)** | Top-level isolation boundary representing an application or service (e.g., `Acme.OrdersApi`). Matched case-insensitively via `NormalizedName`. Owns registered `ContextClient`s and `Secret`s. |
 | **Environment** | Deployment stage within a `VaultContext` (e.g., `Development`, `Staging`, `Production`, or any validated custom name `[A-Za-z0-9._-]`). Matched case-insensitively via `NormalizedEnvironment`. |
 | **Path** | Hierarchical namespace prefix inside `(Context, Environment)`, inspired by configuration sections (e.g., `/`, `/ConnectionStrings`). Canonicalized with leading `/`, collapsed slashes, no trailing `/` (except root `/`), and no `..` segments. |
-| **Key** | Name of a secret within a `Path` (e.g., `API_URL`, `OpsBackendDatabase`), allowed chars `[A-Za-z0-9._:-]`. Uniquely identified within `(ContextId, NormalizedEnvironment, Path, Key)`. |
+| **Key** | Name of a secret within a `Path` (e.g., `API_URL`, `OrdersDatabase`), allowed chars `[A-Za-z0-9._:-]`. Uniquely identified within `(ContextId, NormalizedEnvironment, Path, Key)`. |
 | **Secret** | Logical secret identity tracking `CurrentVersion` and soft-delete state (`DeletedAtUtc`). Does **not** store plaintext or ciphertext directly; encrypted payloads live in `SecretVersion`. |
 | **SecretVersion** | Immutable point-in-time value of a `Secret`, numbered sequentially (`1, 2, 3...`). Holds its own `Ciphertext`, `WrappedDek`, and `KekId`. Its encrypted plaintext value never changes; only `WrappedDek`/`KekId`/`RewrappedAtUtc` may be updated during lazy KEK re-wrapping. |
 | **ContextClient** | An OAuth client (`OAuthClientId`, matched against JWT `azp` / `client_id`) authorized to read secrets for a specific `VaultContext` when calling from an IP matching `AllowedIpRanges` (exact IPv4/IPv6 or CIDR). |

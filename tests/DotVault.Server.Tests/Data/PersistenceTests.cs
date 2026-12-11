@@ -22,8 +22,8 @@ public sealed class PersistenceTests
         var context = new VaultContext
         {
             Id = Guid.NewGuid(),
-            Name = "GreeNova.OpsBackend",
-            NormalizedName = "GREENOVA.OPSBACKEND",
+            Name = "Acme.OrdersApi",
+            NormalizedName = "ACME.ORDERSAPI",
             CreatedAtUtc = now,
             UpdatedAtUtc = now
         };

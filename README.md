@@ -148,8 +148,8 @@ Runtime `ContextClient` (or IP-restricted `AdminClient`) M2M token:
 {
   "iss": "https://idp.example.com",
   "aud": ["dotvault-server"],
-  "azp": "ops-backend",
-  "client_id": "ops-backend",
+  "azp": "orders-api",
+  "client_id": "orders-api",
   "exp": 1900000000
 }
 ```
@@ -165,7 +165,7 @@ Run a self-contained HTTPS dev stack (SQL Server 2022 + EF Core schema migration
    ```
 2. **Add the dev hostname to your hosts file** (`/etc/hosts` on Linux/WSL2, and `C:\Windows\System32\drivers\etc\hosts` if testing from Windows):
    ```text
-   127.0.0.1 dotvault.dev.greenova.de
+   127.0.0.1 dotvault.dev.example
    ```
 3. **Build and start the stack:**
    ```bash
@@ -185,12 +185,12 @@ Run a self-contained HTTPS dev stack (SQL Server 2022 + EF Core schema migration
    ```
 5. **Verify and connect with `dotvault` CLI:**
    ```bash
-   curl https://dotvault.dev.greenova.de/health
-   curl https://dotvault.dev.greenova.de/auth/.well-known/openid-configuration
+   curl https://dotvault.dev.example/health
+   curl https://dotvault.dev.example/auth/.well-known/openid-configuration
 
    dotvault profile set dev \
-     --endpoint https://dotvault.dev.greenova.de \
-     --token-url https://dotvault.dev.greenova.de/auth/token \
+     --endpoint https://dotvault.dev.example \
+     --token-url https://dotvault.dev.example/auth/token \
      --client-id dotvault-admin --client-secret dev-secret --default
    dotvault profile test
    ```
@@ -236,18 +236,18 @@ dotvault profile use prod
 dotvault profile test staging
 
 # 2. Target a specific server instance per command (--profile) or per shell ($env:DOTVAULT_CLI_PROFILE)
-dotvault context init GreeNova.OpsBackend --description "Operations backend" --profile staging
+dotvault context init Acme.OrdersApi --description "Orders API" --profile staging
 dotvault context list --profile staging
-dotvault clients add --context GreeNova.OpsBackend --client ops-backend --ip "10.0.0.5,192.168.1.0/24" --profile staging
-dotvault context show GreeNova.OpsBackend --profile staging
+dotvault clients add --context Acme.OrdersApi --client orders-api --ip "10.0.0.5,192.168.1.0/24" --profile staging
+dotvault context show Acme.OrdersApi --profile staging
 
 # 3. Push secrets from secrets.json (copy secrets.json.example as a template) or .env (--dry-run validates without sending or printing values)
 dotvault secrets push .\secrets.json --env Staging --dry-run
 dotvault secrets push .\secrets.json --env Staging --profile staging
 
 # 4. Provision DV_* host/user environment variables (or export a PowerShell/cmd/sh script) for DotVault.Client apps
-dotvault env apply --context GreeNova.OpsBackend --env Staging --source .\ops-staging.env --scope User --delete-source
-dotvault env apply --context GreeNova.OpsBackend --env Production --source .\ops-prod.env --scope Machine --export powershell
+dotvault env apply --context Acme.OrdersApi --env Staging --source .\orders-staging.env --scope User --delete-source
+dotvault env apply --context Acme.OrdersApi --env Production --source .\orders-prod.env --scope Machine --export powershell
 ```
 
 See [DotVault.Cli Environment Variables](#dotvaultcli) for `DOTVAULT_CLI_*` overrides and [DotVault.Client Environment Variables](#dotvaultclient) for the `DV_*` variables provisioned by `env apply`.
@@ -336,8 +336,8 @@ Complete reference for DotVault's `DOTVAULT_SERVER_*` (server), `DOTVAULT_CLI_*`
 
 Used by `DotVaultClientSettingsBuilder.FromEnvironment(...)`, `.NET Framework` `DotVaultConfigurationBuilder`, and `.NET 8+` `AddDotVault(...)` (and provisioned by `dotvault env apply`):
 
-- **Segment sanitization:** `{CTX}` (context name) and `{ENV}` (environment name) are uppercased with `.` and `-` replaced by `_` (for example, `GreeNova.OpsBackend` -> `GREENOVA_OPSBACKEND`, `pre-prod` -> `PRE_PROD`). If the sanitized variable is unset, the unsanitized uppercase form is checked as a fallback.
-- **Environment resolution:** `{ENV}` resolves from explicit code/XML configuration -> `ASPNETCORE_ENVIRONMENT` -> `DOTNET_ENVIRONMENT`. For remote lookups it defaults to `Production`; for `LOCAL_SECRETS` an unset environment remains empty.
+- **Segment sanitization:** `{CTX}` (context name) and `{ENV}` (environment name) are uppercased with `.` and `-` replaced by `_` (for example, `Acme.OrdersApi` -> `ACME_ORDERSAPI`, `pre-prod` -> `PRE_PROD`). If the sanitized variable is unset, the unsanitized uppercase form is checked as a fallback.
+- **Environment resolution:** `{ENV}` resolves from explicit code/XML configuration -> `ASPNETCORE_ENVIRONMENT` -> `DOTNET_ENVIRONMENT`. For remote lookups it defaults to `Production`; for `LOCAL_SECRETS` an unset environment remains empty. On legacy `.NET Framework` / IIS 10+ hosts serving multiple environments (e.g., `Development` and `Staging` on the same server), omit `environment` in `Web.config` and set `DOTNET_ENVIRONMENT` (or `ASPNETCORE_ENVIRONMENT`) per IIS Application Pool (`applicationHost.config` `<environmentVariables>`).
 - **Precedence (high to low):**
   - `ENDPOINT_URL`, `OAUTH_TOKEN_URL`, `OAUTH_SCOPES`: explicit code/XML override -> `DV_{CTX}_{ENV}_*` -> `DV_{ENV}_*`.
   - `OAUTH_CLIENT_ID` & `OAUTH_CLIENT_SECRET` (**atomic pair**): explicit code/XML override -> `DV_{CTX}_{ENV}_*` -> `DV_{CTX}_*` (context-scoped across environments) -> `DV_{ENV}_*` (environment-wide host default). If *either* `OAUTH_CLIENT_ID` or `OAUTH_CLIENT_SECRET` is set at a higher tier, resolution stops at that tier and fails fast if the other half is missing (credentials are never mixed across tiers).
@@ -351,7 +351,7 @@ Used by `DotVaultClientSettingsBuilder.FromEnvironment(...)`, `.NET Framework` `
 | `DV_{CTX}_{ENV}_OAUTH_SCOPES` | `DV_{ENV}_OAUTH_SCOPES` | Optional space-delimited OAuth scopes. |
 | `DV_{CTX}_{ENV}_LOCAL_SECRETS` | `DV_{CTX}_LOCAL_SECRETS` *(only when `{ENV}` is empty)* | Path to a local JSON secrets file for offline development (bypasses remote endpoint and OAuth). **Strictly environment-gated:** honored only when the effective environment is `Local`, `Development`, or empty; ignored in `Staging`, `Production`, and all other environments. |
 
-Example for context `GreeNova.OpsBackend` in `Production` (sharing host-level defaults across apps on the same server):
+Example for context `Acme.OrdersApi` in `Production` (sharing host-level defaults across apps on the same server):
 
 ```dotenv
 # Shared environment-wide defaults
@@ -359,8 +359,8 @@ DV_PRODUCTION_ENDPOINT_URL=https://vault.prod.internal
 DV_PRODUCTION_OAUTH_TOKEN_URL=https://idp.prod.internal/oauth2/token
 
 # Context-specific credentials
-DV_GREENOVA_OPSBACKEND_PRODUCTION_OAUTH_CLIENT_ID=ops-backend
-DV_GREENOVA_OPSBACKEND_PRODUCTION_OAUTH_CLIENT_SECRET=<client-secret>
+DV_ACME_ORDERSAPI_PRODUCTION_OAUTH_CLIENT_ID=orders-api
+DV_ACME_ORDERSAPI_PRODUCTION_OAUTH_CLIENT_SECRET=<client-secret>
 ```
 
 ### DotVault.Cli

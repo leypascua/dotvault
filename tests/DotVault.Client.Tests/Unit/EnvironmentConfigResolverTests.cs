@@ -27,18 +27,18 @@ public sealed class EnvironmentConfigResolverTests
             ["DV_PRODUCTION_ENDPOINT_URL"] = "https://global.vault",
             ["DV_PRODUCTION_OAUTH_TOKEN_URL"] = "https://global.idp/token",
             ["DV_PRODUCTION_OAUTH_SCOPES"] = "global.scope",
-            ["DV_GREENOVA_OPSBACKEND_PRODUCTION_ENDPOINT_URL"] = "https://ctx.vault",
-            ["DV_GREENOVA_OPSBACKEND_PRODUCTION_OAUTH_CLIENT_ID"] = "ops-client",
-            ["DV_GREENOVA_OPSBACKEND_PRODUCTION_OAUTH_CLIENT_SECRET"] = "ops-secret"
+            ["DV_ACME_ORDERSAPI_PRODUCTION_ENDPOINT_URL"] = "https://ctx.vault",
+            ["DV_ACME_ORDERSAPI_PRODUCTION_OAUTH_CLIENT_ID"] = "orders-client",
+            ["DV_ACME_ORDERSAPI_PRODUCTION_OAUTH_CLIENT_SECRET"] = "orders-secret"
         };
 
-        var resolved = EnvironmentConfigResolver.Resolve("GreeNova.OpsBackend", "Production", k => vars.TryGetValue(k, out var v) ? v : null);
+        var resolved = EnvironmentConfigResolver.Resolve("Acme.OrdersApi", "Production", k => vars.TryGetValue(k, out var v) ? v : null);
 
         Assert.Equal("Production", resolved.RemoteEnvironment);
         Assert.Equal("https://ctx.vault", resolved.EndpointUrl);
         Assert.Equal("https://global.idp/token", resolved.TokenUrl);
-        Assert.Equal("ops-client", resolved.ClientId);
-        Assert.Equal("ops-secret", resolved.ClientSecret);
+        Assert.Equal("orders-client", resolved.ClientId);
+        Assert.Equal("orders-secret", resolved.ClientSecret);
         Assert.Equal("global.scope", resolved.Scope);
         Assert.Null(resolved.LocalSecretsFilePath);
     }
@@ -48,19 +48,19 @@ public sealed class EnvironmentConfigResolverTests
     {
         var vars = new Dictionary<string, string?>(StringComparer.Ordinal)
         {
-            ["DV_GREENOVA_OPSBACKEND_DEVELOPMENT_LOCAL_SECRETS"] = "dev-secrets.json",
-            ["DV_GREENOVA_OPSBACKEND_LOCAL_LOCAL_SECRETS"] = "local-secrets.json",
-            ["DV_GREENOVA_OPSBACKEND_LOCAL_SECRETS"] = "empty-env-secrets.json",
-            ["DV_GREENOVA_OPSBACKEND_STAGING_LOCAL_SECRETS"] = "staging-must-be-ignored.json",
-            ["DV_GREENOVA_OPSBACKEND_PRODUCTION_LOCAL_SECRETS"] = "prod-must-be-ignored.json"
+            ["DV_ACME_ORDERSAPI_DEVELOPMENT_LOCAL_SECRETS"] = "dev-secrets.json",
+            ["DV_ACME_ORDERSAPI_LOCAL_LOCAL_SECRETS"] = "local-secrets.json",
+            ["DV_ACME_ORDERSAPI_LOCAL_SECRETS"] = "empty-env-secrets.json",
+            ["DV_ACME_ORDERSAPI_STAGING_LOCAL_SECRETS"] = "staging-must-be-ignored.json",
+            ["DV_ACME_ORDERSAPI_PRODUCTION_LOCAL_SECRETS"] = "prod-must-be-ignored.json"
         };
         string? Lookup(string k) => vars.TryGetValue(k, out var v) ? v : null;
 
-        Assert.Equal("dev-secrets.json", EnvironmentConfigResolver.ResolveLocalSecretsPath("GreeNova.OpsBackend", "Development", Lookup));
-        Assert.Equal("local-secrets.json", EnvironmentConfigResolver.ResolveLocalSecretsPath("GreeNova.OpsBackend", "Local", Lookup));
-        Assert.Equal("empty-env-secrets.json", EnvironmentConfigResolver.ResolveLocalSecretsPath("GreeNova.OpsBackend", "", Lookup));
-        Assert.Null(EnvironmentConfigResolver.ResolveLocalSecretsPath("GreeNova.OpsBackend", "Staging", Lookup));
-        Assert.Null(EnvironmentConfigResolver.ResolveLocalSecretsPath("GreeNova.OpsBackend", "Production", Lookup));
+        Assert.Equal("dev-secrets.json", EnvironmentConfigResolver.ResolveLocalSecretsPath("Acme.OrdersApi", "Development", Lookup));
+        Assert.Equal("local-secrets.json", EnvironmentConfigResolver.ResolveLocalSecretsPath("Acme.OrdersApi", "Local", Lookup));
+        Assert.Equal("empty-env-secrets.json", EnvironmentConfigResolver.ResolveLocalSecretsPath("Acme.OrdersApi", "", Lookup));
+        Assert.Null(EnvironmentConfigResolver.ResolveLocalSecretsPath("Acme.OrdersApi", "Staging", Lookup));
+        Assert.Null(EnvironmentConfigResolver.ResolveLocalSecretsPath("Acme.OrdersApi", "Production", Lookup));
     }
 
     [Fact]
@@ -68,11 +68,11 @@ public sealed class EnvironmentConfigResolverTests
     {
         var vars = new Dictionary<string, string?>(StringComparer.Ordinal)
         {
-            ["DV_GREENOVA.OPSBACKEND_DEVELOPMENT_LOCAL_SECRETS"] = "raw-secrets.json"
+            ["DV_ACME.ORDERSAPI_DEVELOPMENT_LOCAL_SECRETS"] = "raw-secrets.json"
         };
 
         var path = EnvironmentConfigResolver.ResolveLocalSecretsPath(
-            "GreeNova.OpsBackend", "Development", k => vars.TryGetValue(k, out var v) ? v : null);
+            "Acme.OrdersApi", "Development", k => vars.TryGetValue(k, out var v) ? v : null);
 
         Assert.Equal("raw-secrets.json", path);
     }
@@ -103,19 +103,19 @@ public sealed class EnvironmentConfigResolverTests
         };
         string? Lookup(string k) => vars.TryGetValue(k, out var v) ? v : null;
 
-        var tier3 = EnvironmentConfigResolver.Resolve("GreeNova.OpsBackend", "Production", Lookup);
+        var tier3 = EnvironmentConfigResolver.Resolve("Acme.OrdersApi", "Production", Lookup);
         Assert.Equal("env-client", tier3.ClientId);
         Assert.Equal("env-secret", tier3.ClientSecret);
 
-        vars["DV_GREENOVA_OPSBACKEND_OAUTH_CLIENT_ID"] = "ctx-client";
-        vars["DV_GREENOVA_OPSBACKEND_OAUTH_CLIENT_SECRET"] = "ctx-secret";
-        var tier2 = EnvironmentConfigResolver.Resolve("GreeNova.OpsBackend", "Production", Lookup);
+        vars["DV_ACME_ORDERSAPI_OAUTH_CLIENT_ID"] = "ctx-client";
+        vars["DV_ACME_ORDERSAPI_OAUTH_CLIENT_SECRET"] = "ctx-secret";
+        var tier2 = EnvironmentConfigResolver.Resolve("Acme.OrdersApi", "Production", Lookup);
         Assert.Equal("ctx-client", tier2.ClientId);
         Assert.Equal("ctx-secret", tier2.ClientSecret);
 
-        vars["DV_GREENOVA_OPSBACKEND_PRODUCTION_OAUTH_CLIENT_ID"] = "scoped-client";
-        vars["DV_GREENOVA_OPSBACKEND_PRODUCTION_OAUTH_CLIENT_SECRET"] = "scoped-secret";
-        var tier1 = EnvironmentConfigResolver.Resolve("GreeNova.OpsBackend", "Production", Lookup);
+        vars["DV_ACME_ORDERSAPI_PRODUCTION_OAUTH_CLIENT_ID"] = "scoped-client";
+        vars["DV_ACME_ORDERSAPI_PRODUCTION_OAUTH_CLIENT_SECRET"] = "scoped-secret";
+        var tier1 = EnvironmentConfigResolver.Resolve("Acme.OrdersApi", "Production", Lookup);
         Assert.Equal("scoped-client", tier1.ClientId);
         Assert.Equal("scoped-secret", tier1.ClientSecret);
     }
@@ -129,16 +129,16 @@ public sealed class EnvironmentConfigResolverTests
             ["DV_PRODUCTION_OAUTH_TOKEN_URL"] = "https://global.idp/token",
             ["DV_PRODUCTION_OAUTH_CLIENT_ID"] = "env-client",
             ["DV_PRODUCTION_OAUTH_CLIENT_SECRET"] = "env-secret",
-            ["DV_GREENOVA_OPSBACKEND_OAUTH_CLIENT_ID"] = "ctx-client-only"
+            ["DV_ACME_ORDERSAPI_OAUTH_CLIENT_ID"] = "ctx-client-only"
         };
         string? Lookup(string k) => vars.TryGetValue(k, out var v) ? v : null;
 
-        var resolved = EnvironmentConfigResolver.Resolve("GreeNova.OpsBackend", "Production", Lookup);
+        var resolved = EnvironmentConfigResolver.Resolve("Acme.OrdersApi", "Production", Lookup);
         Assert.Equal("ctx-client-only", resolved.ClientId);
         Assert.Null(resolved.ClientSecret);
 
         var builder = new DotVaultClientSettingsBuilder()
-            .FromEnvironment("GreeNova.OpsBackend", "Production")
+            .FromEnvironment("Acme.OrdersApi", "Production")
             .WithEnvironmentReader(Lookup);
 
         var ex = Assert.Throws<DotVaultException>(() => builder.Build());
@@ -152,13 +152,13 @@ public sealed class EnvironmentConfigResolverTests
         {
             ["DV_PRODUCTION_OAUTH_CLIENT_ID"] = "env-client",
             ["DV_PRODUCTION_OAUTH_CLIENT_SECRET"] = "env-secret",
-            ["DV_GREENOVA_OPSBACKEND_OAUTH_CLIENT_ID"] = "ctx-client",
-            ["DV_GREENOVA_OPSBACKEND_OAUTH_CLIENT_SECRET"] = "ctx-secret",
-            ["DV_GREENOVA_OPSBACKEND_PRODUCTION_OAUTH_CLIENT_SECRET"] = "scoped-secret-only"
+            ["DV_ACME_ORDERSAPI_OAUTH_CLIENT_ID"] = "ctx-client",
+            ["DV_ACME_ORDERSAPI_OAUTH_CLIENT_SECRET"] = "ctx-secret",
+            ["DV_ACME_ORDERSAPI_PRODUCTION_OAUTH_CLIENT_SECRET"] = "scoped-secret-only"
         };
 
         var resolved = EnvironmentConfigResolver.Resolve(
-            "GreeNova.OpsBackend", "Production", k => vars.TryGetValue(k, out var v) ? v : null);
+            "Acme.OrdersApi", "Production", k => vars.TryGetValue(k, out var v) ? v : null);
 
         Assert.Null(resolved.ClientId);
         Assert.Equal("scoped-secret-only", resolved.ClientSecret);
@@ -169,12 +169,12 @@ public sealed class EnvironmentConfigResolverTests
     {
         var vars = new Dictionary<string, string?>(StringComparer.Ordinal)
         {
-            ["DV_GREENOVA.OPSBACKEND_OAUTH_CLIENT_ID"] = "raw-ctx-client",
-            ["DV_GREENOVA.OPSBACKEND_OAUTH_CLIENT_SECRET"] = "raw-ctx-secret"
+            ["DV_ACME.ORDERSAPI_OAUTH_CLIENT_ID"] = "raw-ctx-client",
+            ["DV_ACME.ORDERSAPI_OAUTH_CLIENT_SECRET"] = "raw-ctx-secret"
         };
 
         var resolved = EnvironmentConfigResolver.Resolve(
-            "GreeNova.OpsBackend", "Staging", k => vars.TryGetValue(k, out var v) ? v : null);
+            "Acme.OrdersApi", "Staging", k => vars.TryGetValue(k, out var v) ? v : null);
 
         Assert.Equal("raw-ctx-client", resolved.ClientId);
         Assert.Equal("raw-ctx-secret", resolved.ClientSecret);

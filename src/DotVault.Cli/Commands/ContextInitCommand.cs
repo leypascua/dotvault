@@ -9,7 +9,7 @@ public sealed class ContextInitCommand(ConnectionConfigResolver resolver, DotVau
 {
     public void Configure(IConsoleCommandBuilder command) => command
         .SetName("context", "init", "Initialize a new DotVault context on the target server")
-        .AddArgument("name", "Context name (e.g. GreeNova.OpsBackend)",
+        .AddArgument("name", "Context name (e.g. Acme.OrdersApi)",
             (value, opts) => opts.Name = value, isRequired: true)
         .AddOption("--description|-d", "Optional context description",
             (value, opts) => opts.Description = value)

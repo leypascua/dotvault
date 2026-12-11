@@ -19,19 +19,19 @@ public sealed class LocalSecretsFileReaderTests : IDisposable
         var file = Path.Combine(_tempDir, "secrets.json");
         File.WriteAllText(file, """
             {
-              "context": "GreeNova.OpsBackend",
+              "context": "Acme.OrdersApi",
               "secrets": {
                 "/": { "API_URL": "https://localhost:5001" },
-                "ConnectionStrings/": { "OpsBackendDatabase": "Server=(local);Database=ops;" }
+                "ConnectionStrings/": { "OrdersDatabase": "Server=(local);Database=ops;" }
               }
             }
             """);
 
-        var result = LocalSecretsFileReader.Load(file, "greenova.opsbackend");
+        var result = LocalSecretsFileReader.Load(file, "acme.ordersapi");
 
         Assert.True(result.IsSuccess);
         Assert.Equal("https://localhost:5001", result.Value.SecretsByPath["/"]["API_URL"]);
-        Assert.Equal("Server=(local);Database=ops;", result.Value.SecretsByPath["/ConnectionStrings"]["OpsBackendDatabase"]);
+        Assert.Equal("Server=(local);Database=ops;", result.Value.SecretsByPath["/ConnectionStrings"]["OrdersDatabase"]);
     }
 
     [Fact]
@@ -40,7 +40,7 @@ public sealed class LocalSecretsFileReaderTests : IDisposable
         var file = Path.Combine(_tempDir, "secrets.json");
         File.WriteAllText(file, """{ "context": "OtherApp", "secrets": { "/": { "K": "V" } } }""");
 
-        var result = LocalSecretsFileReader.Load(file, "GreeNova.OpsBackend");
+        var result = LocalSecretsFileReader.Load(file, "Acme.OrdersApi");
 
         Assert.True(result.IsFailure);
         Assert.Equal("LocalSecretsContextMismatch", result.Error.Code);

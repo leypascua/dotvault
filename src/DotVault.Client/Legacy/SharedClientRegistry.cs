@@ -32,7 +32,7 @@ internal static class SharedClientRegistry
     }
 
     private static string BuildPoolKey(string? endpointUrl, ResolvedEnvironmentConfig resolved) =>
-        $"{resolved.LocalSecretsFilePath ?? string.Empty}|{endpointUrl ?? string.Empty}|{resolved.TokenUrl ?? string.Empty}|{resolved.ClientId ?? string.Empty}|{resolved.Scope ?? string.Empty}";
+        $"{resolved.EffectiveEnvironment}|{resolved.RemoteEnvironment}|{resolved.LocalSecretsFilePath ?? string.Empty}|{endpointUrl ?? string.Empty}|{resolved.TokenUrl ?? string.Empty}|{resolved.ClientId ?? string.Empty}|{resolved.Scope ?? string.Empty}";
 
     private static DotVaultClient CreateClient(
         string context,

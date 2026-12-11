@@ -6,7 +6,7 @@ namespace DotVault.Client.Tests.Unit;
 public sealed class ClientInputNormalizerTests
 {
     [Theory]
-    [InlineData("GreeNova.OpsBackend", "GreeNova.OpsBackend", "GREENOVA.OPSBACKEND")]
+    [InlineData("Acme.OrdersApi", "Acme.OrdersApi", "ACME.ORDERSAPI")]
     [InlineData("  my-app_01  ", "my-app_01", "MY-APP_01")]
     public void NormalizeContextName_ValidatesAndNormalizes(string raw, string expected, string expectedNorm)
     {

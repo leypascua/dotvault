@@ -233,7 +233,8 @@ public class DotVaultConfigurationBuilder : ConfigurationBuilder
         if (result.IsSuccess)
             return result.Value.ExpandedValue;
 
-        var envLabel = string.IsNullOrWhiteSpace(_environment) ? "<default>" : _environment;
+        var resolvedEnv = EnvironmentConfigResolver.ResolveEffectiveEnvironment(_environment, EnvironmentReaderOverride);
+        var envLabel = string.IsNullOrEmpty(resolvedEnv) ? "<default>" : resolvedEnv;
         throw new DotVaultException(
             $"DotVaultConfigurationBuilder ({_context}/{envLabel}{_path}): {result.Error.Message}",
             result.Error.Code);

@@ -41,20 +41,20 @@ public sealed class DotVaultClientServerE2ETests : IAsyncLifetime
     public async Task DotVaultClientAndAddDotVault_AuthenticateViaOAuthAndReadEncryptedSecretsEndToEnd()
     {
         // Seed context, allowed OAuth client + CIDR, and secrets via Admin API
-        var ctxName = "GreeNova.OpsBackend";
+        var ctxName = "Acme.OrdersApi";
         using (var admin = _server.CreateClient())
         {
             admin.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", _server.MintToken(["dotvault.admin"], "admin-cli"));
             Assert.Equal(HttpStatusCode.Created, (await admin.PostAsJsonAsync("/api/v1/contexts", new CreateContextRequest(ctxName, "E2E"))).StatusCode);
-            Assert.Equal(HttpStatusCode.Created, (await admin.PostAsJsonAsync($"/api/v1/contexts/{ctxName}/clients", new UpsertClientRequest("ops-backend", "10.20.0.0/16"))).StatusCode);
+            Assert.Equal(HttpStatusCode.Created, (await admin.PostAsJsonAsync($"/api/v1/contexts/{ctxName}/clients", new UpsertClientRequest("orders-api", "10.20.0.0/16"))).StatusCode);
 
             await admin.PutAsJsonAsync($"/api/v1/contexts/{ctxName}/environments/Production/secrets", new UpsertSecretRequest("/", "API_URL", "https://v1.ops.internal"));
             await admin.PutAsJsonAsync($"/api/v1/contexts/{ctxName}/environments/Production/secrets", new UpsertSecretRequest("/", "API_URL", "https://v2.ops.internal"));
-            await admin.PutAsJsonAsync($"/api/v1/contexts/{ctxName}/environments/Production/secrets", new UpsertSecretRequest("/ConnectionStrings", "OpsBackendDatabase", "Server=prod-sql;Database=ops;"));
+            await admin.PutAsJsonAsync($"/api/v1/contexts/{ctxName}/environments/Production/secrets", new UpsertSecretRequest("/ConnectionStrings", "OrdersDatabase", "Server=prod-sql;Database=ops;"));
         }
 
         // Wire DotVaultClient -> simulated OAuth token endpoint + live DotVault.Server with allowed IP 10.20.1.5
-        using var bridgeHandler = _server.CreateBridgeHandler(remoteIp: "10.20.1.5", validClientId: "ops-backend", validClientSecret: "ops-secret-123");
+        using var bridgeHandler = _server.CreateBridgeHandler(remoteIp: "10.20.1.5", validClientId: "orders-api", validClientSecret: "orders-secret-123");
         var settings = new DotVaultClientSettingsBuilder()
             .WithHostUri(_server.Server.BaseAddress.AbsoluteUri)
             .WithContext(ctxName)
@@ -66,8 +66,8 @@ public sealed class DotVaultClientServerE2ETests : IAsyncLifetime
         var token = await client.Auth().OAuth().LoginAsync(new OAuthClientCredentialsOptions
         {
             TokenUrl = LiveServerFixture.TokenEndpoint,
-            ClientId = "ops-backend",
-            ClientSecret = "ops-secret-123",
+            ClientId = "orders-api",
+            ClientSecret = "orders-secret-123",
             Scope = "dotvault.read"
         });
         Assert.NotEmpty(token.AccessToken);
@@ -93,7 +93,7 @@ public sealed class DotVaultClientServerE2ETests : IAsyncLifetime
         using var _ = config as IDisposable;
 
         Assert.Equal("https://v2.ops.internal", config["API_URL"]);
-        Assert.Equal("Server=prod-sql;Database=ops;", config.GetConnectionString("OpsBackendDatabase"));
+        Assert.Equal("Server=prod-sql;Database=ops;", config.GetConnectionString("OrdersDatabase"));
 
         // Verify raw HTTP wire responses were encrypted and never contained plaintext secrets
         Assert.NotEmpty(bridgeHandler.CapturedSecretResponses);
@@ -106,7 +106,7 @@ public sealed class DotVaultClientServerE2ETests : IAsyncLifetime
         }
 
         // Disallowed IP must fail closed with 403 Forbidden DotVaultException
-        using var blockedBridge = _server.CreateBridgeHandler(remoteIp: "172.16.9.9", validClientId: "ops-backend", validClientSecret: "ops-secret-123");
+        using var blockedBridge = _server.CreateBridgeHandler(remoteIp: "172.16.9.9", validClientId: "orders-api", validClientSecret: "orders-secret-123");
         using var blockedClient = new DotVaultClient(new DotVaultClientSettingsBuilder()
             .WithHostUri(_server.Server.BaseAddress.AbsoluteUri)
             .WithContext(ctxName)
@@ -114,8 +114,8 @@ public sealed class DotVaultClientServerE2ETests : IAsyncLifetime
             .WithOAuthClientCredentials(new OAuthClientCredentialsOptions
             {
                 TokenUrl = LiveServerFixture.TokenEndpoint,
-                ClientId = "ops-backend",
-                ClientSecret = "ops-secret-123"
+                ClientId = "orders-api",
+                ClientSecret = "orders-secret-123"
             })
             .WithHttpMessageHandler(blockedBridge)
             .Build());

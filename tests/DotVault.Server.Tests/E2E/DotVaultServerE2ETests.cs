@@ -99,12 +99,12 @@ public sealed class DotVaultServerE2ETests : IClassFixture<DotVaultTestFactory>
             new BulkPushSecretsRequest(new()
             {
                 ["/"] = new() { ["API_URL"] = "https://v3.example" },
-                ["/ConnectionStrings"] = new() { ["OpsBackendDatabase"] = "Server=(local);Database=ops;" }
+                ["/ConnectionStrings"] = new() { ["OrdersDatabase"] = "Server=(local);Database=orders;" }
             }));
         Assert.Equal(HttpStatusCode.OK, bulk.StatusCode);
 
         var connPath = await client.GetFromJsonAsync<PathSecretsResponse>($"/api/v1/contexts/{ctxName}/environments/Production/secrets?path=/ConnectionStrings");
-        Assert.Equal("Server=(local);Database=ops;", connPath!.Secrets["OpsBackendDatabase"].Value);
+        Assert.Equal("Server=(local);Database=orders;", connPath!.Secrets["OrdersDatabase"].Value);
 
         // Active secret cannot be purged
         Assert.Equal(HttpStatusCode.Conflict,
@@ -305,14 +305,14 @@ public sealed class DotVaultServerE2ETests : IClassFixture<DotVaultTestFactory>
         var ctxName = "ClientAcl." + Guid.NewGuid().ToString("N")[..8];
         await admin.PostAsJsonAsync("/api/v1/contexts", new CreateContextRequest(ctxName, null));
         await admin.PostAsJsonAsync($"/api/v1/contexts/{ctxName}/clients",
-            new UpsertClientRequest("ops-backend", "10.0.0.0/24,192.168.50.10"));
+            new UpsertClientRequest("orders-api", "10.0.0.0/24,192.168.50.10"));
         await admin.PutAsJsonAsync($"/api/v1/contexts/{ctxName}/environments/Production/secrets",
             new UpsertSecretRequest("/ConnectionStrings", "MainDb", "Server=prod;"));
 
         using var appClient = _factory.CreateClient();
 
         // Allowed client + CIDR match -> 200 (single key and path listing)
-        SetBearer(appClient, _factory.Oidc.MintToken(_factory.Clock, azp: "ops-backend"));
+        SetBearer(appClient, _factory.Oidc.MintToken(_factory.Clock, azp: "orders-api"));
         SetRemoteIp(appClient, "10.0.0.42");
         var single = await appClient.GetFromJsonAsync<SecretValueResponse>(
             $"/api/v1/contexts/{ctxName}/environments/Production/secrets?path=/ConnectionStrings&key=MainDb");
@@ -323,7 +323,7 @@ public sealed class DotVaultServerE2ETests : IClassFixture<DotVaultTestFactory>
         Assert.Equal("Server=prod;", pathList!.Secrets["MainDb"].Value);
 
         // Fallback client_id claim + IPv4-mapped IPv6 -> 200
-        SetBearer(appClient, _factory.Oidc.MintToken(_factory.Clock, clientId: "ops-backend"));
+        SetBearer(appClient, _factory.Oidc.MintToken(_factory.Clock, clientId: "orders-api"));
         SetRemoteIp(appClient, "::ffff:192.168.50.10");
         Assert.Equal(HttpStatusCode.OK,
             (await appClient.GetAsync($"/api/v1/contexts/{ctxName}/environments/Production/secrets?path=/ConnectionStrings&key=MainDb")).StatusCode);

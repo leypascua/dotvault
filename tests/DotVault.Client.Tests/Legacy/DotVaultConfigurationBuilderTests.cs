@@ -27,7 +27,7 @@ public sealed class DotVaultConfigurationBuilderTests : IDisposable
         using var client = CreateTestClient(handler);
         var builder = CreateBuilder(new NameValueCollection
         {
-            ["context"] = "GreeNova.OpsBackend",
+            ["context"] = "Acme.OrdersApi",
             ["environment"] = "Production",
             ["path"] = "/"
         }, client);
@@ -52,7 +52,7 @@ public sealed class DotVaultConfigurationBuilderTests : IDisposable
 
         var strictBuilder = CreateBuilder(new NameValueCollection
         {
-            ["context"] = "GreeNova.OpsBackend",
+            ["context"] = "Acme.OrdersApi",
             ["environment"] = "Production",
             ["path"] = "/"
         }, client);
@@ -64,7 +64,7 @@ public sealed class DotVaultConfigurationBuilderTests : IDisposable
 
         var optionalBuilder = CreateBuilder(new NameValueCollection
         {
-            ["context"] = "GreeNova.OpsBackend",
+            ["context"] = "Acme.OrdersApi",
             ["environment"] = "Production",
             ["path"] = "/",
             ["optional"] = "true"
@@ -83,19 +83,19 @@ public sealed class DotVaultConfigurationBuilderTests : IDisposable
         using var client = CreateTestClient(handler);
         var builder = CreateBuilder(new NameValueCollection
         {
-            ["context"] = "GreeNova.OpsBackend",
+            ["context"] = "Acme.OrdersApi",
             ["environment"] = "Production",
             ["path"] = "/ConnectionStrings"
         }, client);
 
         var section = new ConnectionStringsSection();
-        section.ConnectionStrings.Add(new ConnectionStringSettings("OpsBackendDatabase", "server=(local);database=placeholder;"));
+        section.ConnectionStrings.Add(new ConnectionStringSettings("OrdersDatabase", "server=(local);database=placeholder;"));
         section.ConnectionStrings.Add(new ConnectionStringSettings("HybridDb", "Server=sql;Password=${DB_PASS};"));
         section.ConnectionStrings.Add(new ConnectionStringSettings("UntouchedDb", "Server=local;"));
 
         builder.ProcessConfigurationSection(section);
 
-        Assert.Equal("Server=prod;Database=ops;User Id=svc;", section.ConnectionStrings["OpsBackendDatabase"].ConnectionString);
+        Assert.Equal("Server=prod;Database=ops;User Id=svc;", section.ConnectionStrings["OrdersDatabase"].ConnectionString);
         Assert.Equal("Server=sql;Password=s3cr3t;", section.ConnectionStrings["HybridDb"].ConnectionString);
         Assert.Equal("Server=local;", section.ConnectionStrings["UntouchedDb"].ConnectionString);
     }
@@ -107,7 +107,7 @@ public sealed class DotVaultConfigurationBuilderTests : IDisposable
         using var client = CreateTestClient(handler);
         var builder = CreateBuilder(new NameValueCollection
         {
-            ["context"] = "GreeNova.OpsBackend",
+            ["context"] = "Acme.OrdersApi",
             ["environment"] = "Production",
             ["path"] = "/"
         }, client);
@@ -137,17 +137,17 @@ public sealed class DotVaultConfigurationBuilderTests : IDisposable
         var file = Path.Combine(_tempDir, "secrets.json");
         File.WriteAllText(file, """
             {
-              "context": "GreeNova.OpsBackend",
+              "context": "Acme.OrdersApi",
               "secrets": {
                 "/": { "API_URL": "https://localhost:5055" },
-                "/ConnectionStrings": { "OpsBackendDatabase": "Server=(localdb)\\MSSQLLocalDB;" }
+                "/ConnectionStrings": { "OrdersDatabase": "Server=(localdb)\\MSSQLLocalDB;" }
               }
             }
             """);
 
         var env = new Dictionary<string, string?>(StringComparer.Ordinal)
         {
-            ["DV_GREENOVA_OPSBACKEND_DEVELOPMENT_LOCAL_SECRETS"] = file
+            ["DV_ACME_ORDERSAPI_DEVELOPMENT_LOCAL_SECRETS"] = file
         };
 
         var appBuilder = new DotVaultConfigurationBuilder
@@ -156,7 +156,7 @@ public sealed class DotVaultConfigurationBuilderTests : IDisposable
         };
         appBuilder.Initialize("OpsLocal", new NameValueCollection
         {
-            ["context"] = "GreeNova.OpsBackend",
+            ["context"] = "Acme.OrdersApi",
             ["environment"] = "Development",
             ["path"] = "/"
         });
@@ -283,7 +283,7 @@ public sealed class DotVaultConfigurationBuilderTests : IDisposable
         using var client = CreateTestClient(handler);
         var builder = CreateBuilder(new NameValueCollection
         {
-            ["context"] = "GreeNova.OpsBackend",
+            ["context"] = "Acme.OrdersApi",
             ["environment"] = "Production",
             ["path"] = "/"
         }, client);
@@ -318,6 +318,71 @@ public sealed class DotVaultConfigurationBuilderTests : IDisposable
         finally
         {
             Environment.SetEnvironmentVariable(envVarName, null);
+            SharedClientRegistry.ClearForTesting();
+        }
+    }
+
+    [Fact]
+    public void OmittedEnvironmentAttribute_FallsBackToDotNetEnvironmentAndReportsResolvedEnvInErrors()
+    {
+        var contextName = "EnvFallback" + Guid.NewGuid().ToString("N").Substring(0, 8);
+        var secretsFile = WriteE2ESecretsFile(contextName);
+        var envVars = new Dictionary<string, string?>(StringComparer.Ordinal)
+        {
+            ["DOTNET_ENVIRONMENT"] = "Development",
+            [$"DV_{contextName.ToUpperInvariant()}_DEVELOPMENT_LOCAL_SECRETS"] = secretsFile
+        };
+
+        var builder = new DotVaultConfigurationBuilder
+        {
+            EnvironmentReaderOverride = k => envVars.TryGetValue(k, out var v) ? v : null
+        };
+        builder.Initialize("DotVault", new NameValueCollection { ["context"] = contextName, ["path"] = "/" });
+        try
+        {
+            var section = new AppSettingsSection();
+            section.Settings.Add("ApiUrl", "${API_URL}");
+            builder.ProcessConfigurationSection(section);
+            Assert.Equal("https://api.dev.example", section.Settings["ApiUrl"].Value);
+
+            var missing = new AppSettingsSection();
+            missing.Settings.Add("Missing", "${NO_SUCH_KEY}");
+            var ex = Assert.Throws<DotVaultException>(() => builder.ProcessConfigurationSection(missing));
+            Assert.Contains($"({contextName}/Development/)", ex.Message, StringComparison.Ordinal);
+        }
+        finally
+        {
+            SharedClientRegistry.ClearForTesting();
+        }
+    }
+
+    [Fact]
+    public void SharedClientRegistry_IsolatesPooledClientsAcrossEnvironmentsSharingCredentials()
+    {
+        var contextName = "PoolEnv" + Guid.NewGuid().ToString("N").Substring(0, 8);
+        var envVars = new Dictionary<string, string?>(StringComparer.Ordinal)
+        {
+            ["DOTNET_ENVIRONMENT"] = "Staging",
+            ["DV_STAGING_ENDPOINT_URL"] = "https://shared.vault.local",
+            ["DV_PRODUCTION_ENDPOINT_URL"] = "https://shared.vault.local",
+            ["DV_STAGING_OAUTH_TOKEN_URL"] = "https://shared.idp.local/token",
+            ["DV_PRODUCTION_OAUTH_TOKEN_URL"] = "https://shared.idp.local/token",
+            [$"DV_{contextName.ToUpperInvariant()}_OAUTH_CLIENT_ID"] = "shared-client",
+            [$"DV_{contextName.ToUpperInvariant()}_OAUTH_CLIENT_SECRET"] = "shared-secret"
+        };
+        string? Lookup(string k) => envVars.TryGetValue(k, out var v) ? v : null;
+
+        try
+        {
+            var prod = SharedClientRegistry.GetOrCreate(contextName, "Production", null, Lookup);
+            var stagingFromEnv = SharedClientRegistry.GetOrCreate(contextName, null, null, Lookup);
+            var stagingAgain = SharedClientRegistry.GetOrCreate(contextName, null, null, Lookup);
+
+            Assert.NotSame(prod, stagingFromEnv);
+            Assert.Same(stagingFromEnv, stagingAgain);
+        }
+        finally
+        {
             SharedClientRegistry.ClearForTesting();
         }
     }
@@ -478,7 +543,7 @@ public sealed class DotVaultConfigurationBuilderTests : IDisposable
     private static NameValueCollection CreateServiceModelAttrs() =>
         new()
         {
-            ["context"] = "GreeNova.OpsBackend",
+            ["context"] = "Acme.OrdersApi",
             ["environment"] = "Production",
             ["path"] = "/ServiceModel"
         };
@@ -513,17 +578,17 @@ public sealed class DotVaultConfigurationBuilderTests : IDisposable
             if (req.RequestUri!.Query.Contains("ConnectionStrings"))
             {
                 return StubHttpMessageHandler.JsonResponse(HttpStatusCode.OK,
-                    """{"context":"GreeNova.OpsBackend","environment":"Production","path":"/ConnectionStrings","secrets":{"OpsBackendDatabase":{"value":"Server=prod;Database=ops;User Id=svc;","version":2,"updatedAtUtc":"2026-12-08T00:00:00Z"},"DB_PASS":{"value":"s3cr3t","version":1,"updatedAtUtc":"2026-12-08T00:00:00Z"}}}""");
+                    """{"context":"Acme.OrdersApi","environment":"Production","path":"/ConnectionStrings","secrets":{"OrdersDatabase":{"value":"Server=prod;Database=ops;User Id=svc;","version":2,"updatedAtUtc":"2026-12-08T00:00:00Z"},"DB_PASS":{"value":"s3cr3t","version":1,"updatedAtUtc":"2026-12-08T00:00:00Z"}}}""");
             }
 
             if (req.RequestUri.Query.Contains("ServiceModel"))
             {
                 return StubHttpMessageHandler.JsonResponse(HttpStatusCode.OK,
-                    """{"context":"GreeNova.OpsBackend","environment":"Production","path":"/ServiceModel","secrets":{"DataServiceUrl":{"value":"https://svc.prod.example/data.svc?tenant=acme&mode=fast","version":1,"updatedAtUtc":"2026-12-08T00:00:00Z"},"CloudPiiServiceUrl":{"value":"https://svc.prod.example/pii.svc","version":1,"updatedAtUtc":"2026-12-08T00:00:00Z"},"ServiceHost":{"value":"svc.prod.example","version":1,"updatedAtUtc":"2026-12-08T00:00:00Z"},"ApiHeaderValue":{"value":"hdr&<1>","version":1,"updatedAtUtc":"2026-12-08T00:00:00Z"}}}""");
+                    """{"context":"Acme.OrdersApi","environment":"Production","path":"/ServiceModel","secrets":{"DataServiceUrl":{"value":"https://svc.prod.example/data.svc?tenant=acme&mode=fast","version":1,"updatedAtUtc":"2026-12-08T00:00:00Z"},"CloudPiiServiceUrl":{"value":"https://svc.prod.example/pii.svc","version":1,"updatedAtUtc":"2026-12-08T00:00:00Z"},"ServiceHost":{"value":"svc.prod.example","version":1,"updatedAtUtc":"2026-12-08T00:00:00Z"},"ApiHeaderValue":{"value":"hdr&<1>","version":1,"updatedAtUtc":"2026-12-08T00:00:00Z"}}}""");
             }
 
             return StubHttpMessageHandler.JsonResponse(HttpStatusCode.OK,
-                """{"context":"GreeNova.OpsBackend","environment":"Production","path":"/","secrets":{"API_URL":{"value":"https://api.prod.example","version":1,"updatedAtUtc":"2026-12-08T00:00:00Z"}}}""");
+                """{"context":"Acme.OrdersApi","environment":"Production","path":"/","secrets":{"API_URL":{"value":"https://api.prod.example","version":1,"updatedAtUtc":"2026-12-08T00:00:00Z"}}}""");
         });
 
     private sealed class ThrowingSynchronizationContext : SynchronizationContext

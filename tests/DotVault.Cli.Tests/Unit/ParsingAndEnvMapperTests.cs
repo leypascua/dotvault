@@ -21,13 +21,13 @@ public sealed class ParsingAndEnvMapperTests : IDisposable
         var jsonPath = Path.Combine(_tempDir, "secrets.json");
         File.WriteAllText(jsonPath, """
             {
-              "context": "GreeNova.OpsBackend",
+              "context": "Acme.OrdersApi",
               "secrets": {
                 "/": {
                   "API_URL": "https://api.internal"
                 },
                 "/ConnectionStrings": {
-                  "OpsBackendDatabase": "Server=sql01;Database=ops;"
+                  "OrdersDatabase": "Server=sql01;Database=ops;"
                 }
               }
             }
@@ -35,11 +35,11 @@ public sealed class ParsingAndEnvMapperTests : IDisposable
 
         var parsed = SecretsFileParser.Parse(jsonPath, explicitContext: null, explicitEnvironment: "Production", format: "auto", envFilePathPrefix: null);
         Assert.True(parsed.IsSuccess);
-        Assert.Equal("GreeNova.OpsBackend", parsed.Value.Context);
+        Assert.Equal("Acme.OrdersApi", parsed.Value.Context);
         Assert.Equal("Production", parsed.Value.Environment);
         Assert.Equal(2, parsed.Value.TotalEntries);
         Assert.Equal("https://api.internal", parsed.Value.SecretsByPath["/"]["API_URL"]);
-        Assert.Equal("Server=sql01;Database=ops;", parsed.Value.SecretsByPath["/ConnectionStrings"]["OpsBackendDatabase"]);
+        Assert.Equal("Server=sql01;Database=ops;", parsed.Value.SecretsByPath["/ConnectionStrings"]["OrdersDatabase"]);
 
         var mismatch = SecretsFileParser.Parse(jsonPath, explicitContext: "Other.Context", explicitEnvironment: "Production", format: "auto", envFilePathPrefix: null);
         Assert.True(mismatch.IsFailure);
@@ -52,14 +52,14 @@ public sealed class ParsingAndEnvMapperTests : IDisposable
         var envPath = Path.Combine(_tempDir, "prod.env");
         File.WriteAllText(envPath, """
             # Database settings
-            OpsBackendDatabase="Server=prod;Database=ops;"
+            OrdersDatabase="Server=prod;Database=ops;"
             export ReadOnlyReplica='Server=ro;Database=ops;'
             """);
 
-        var parsed = SecretsFileParser.Parse(envPath, explicitContext: "GreeNova.OpsBackend", explicitEnvironment: "Production", format: "auto", envFilePathPrefix: "ConnectionStrings");
+        var parsed = SecretsFileParser.Parse(envPath, explicitContext: "Acme.OrdersApi", explicitEnvironment: "Production", format: "auto", envFilePathPrefix: "ConnectionStrings");
         Assert.True(parsed.IsSuccess);
         Assert.Equal(2, parsed.Value.TotalEntries);
-        Assert.Equal("Server=prod;Database=ops;", parsed.Value.SecretsByPath["/ConnectionStrings"]["OpsBackendDatabase"]);
+        Assert.Equal("Server=prod;Database=ops;", parsed.Value.SecretsByPath["/ConnectionStrings"]["OrdersDatabase"]);
         Assert.Equal("Server=ro;Database=ops;", parsed.Value.SecretsByPath["/ConnectionStrings"]["ReadOnlyReplica"]);
     }
 
@@ -69,33 +69,33 @@ public sealed class ParsingAndEnvMapperTests : IDisposable
         var entries = new Dictionary<string, string>
         {
             ["ENDPOINT_URL"] = "https://vault.prod.internal/DotVault",
-            ["OAUTH_CLIENT_ID"] = "ops-backend",
+            ["OAUTH_CLIENT_ID"] = "orders-api",
             ["OAUTH_CLIENT_SECRET"] = "client-secret-xyz",
             ["LOCAL_SECRETS"] = "./secrets.json",
             ["DV_PRODUCTION_OAUTH_TOKEN_URL"] = "https://idp.prod/token"
         };
 
-        var mapped = EnvVariableMapper.Map("GreeNova.OpsBackend", "Production", entries, allowUnknown: false);
+        var mapped = EnvVariableMapper.Map("Acme.OrdersApi", "Production", entries, allowUnknown: false);
         Assert.True(mapped.IsSuccess);
         Assert.Single(mapped.Value.Warnings);
         Assert.Contains("LOCAL_SECRETS", mapped.Value.Warnings[0], StringComparison.Ordinal);
 
         var dict = mapped.Value.Variables.ToDictionary(v => v.TargetName, v => v);
-        Assert.Equal("https://vault.prod.internal/DotVault", dict["DV_GREENOVA_OPSBACKEND_PRODUCTION_ENDPOINT_URL"].Value);
-        Assert.Equal("ops-backend", dict["DV_GREENOVA_OPSBACKEND_PRODUCTION_OAUTH_CLIENT_ID"].Value);
-        Assert.True(dict["DV_GREENOVA_OPSBACKEND_PRODUCTION_OAUTH_CLIENT_SECRET"].IsSensitive);
+        Assert.Equal("https://vault.prod.internal/DotVault", dict["DV_ACME_ORDERSAPI_PRODUCTION_ENDPOINT_URL"].Value);
+        Assert.Equal("orders-api", dict["DV_ACME_ORDERSAPI_PRODUCTION_OAUTH_CLIENT_ID"].Value);
+        Assert.True(dict["DV_ACME_ORDERSAPI_PRODUCTION_OAUTH_CLIENT_SECRET"].IsSensitive);
         Assert.Equal("https://idp.prod/token", dict["DV_PRODUCTION_OAUTH_TOKEN_URL"].Value);
 
         var psScript = EnvVariableMapper.RenderExportScript("powershell", mapped.Value.Variables, "Machine");
         Assert.True(psScript.IsSuccess);
-        Assert.Contains("DV_GREENOVA_OPSBACKEND_PRODUCTION_ENDPOINT_URL", psScript.Value, StringComparison.Ordinal);
+        Assert.Contains("DV_ACME_ORDERSAPI_PRODUCTION_ENDPOINT_URL", psScript.Value, StringComparison.Ordinal);
         Assert.Contains("'Machine'", psScript.Value, StringComparison.Ordinal);
     }
 
     [Fact]
     public void EnvVariableMapper_RejectsUnknownUnprefixedKeysByDefault_AndAllowsEnvironmentDefaults()
     {
-        var unknown = EnvVariableMapper.Map("GreeNova.OpsBackend", "Staging", new Dictionary<string, string>
+        var unknown = EnvVariableMapper.Map("Acme.OrdersApi", "Staging", new Dictionary<string, string>
         {
             ["OAUTH_CLINET_ID"] = "typo"
         }, allowUnknown: false);
@@ -117,20 +117,20 @@ public sealed class ParsingAndEnvMapperTests : IDisposable
     [Fact]
     public void EnvVariableMapper_SupportsContextOnlyScope_AndRejectsEnvOnlyKeys()
     {
-        var valid = EnvVariableMapper.Map("GreeNova.OpsBackend", null, new Dictionary<string, string>
+        var valid = EnvVariableMapper.Map("Acme.OrdersApi", null, new Dictionary<string, string>
         {
-            ["OAUTH_CLIENT_ID"] = "ops-backend",
-            ["OAUTH_CLIENT_SECRET"] = "ops-secret",
+            ["OAUTH_CLIENT_ID"] = "orders-api",
+            ["OAUTH_CLIENT_SECRET"] = "orders-secret",
             ["LOCAL_SECRETS"] = "./secrets.json"
         }, allowUnknown: false);
 
         Assert.True(valid.IsSuccess);
         Assert.Empty(valid.Value.Warnings);
-        Assert.Contains(valid.Value.Variables, v => v.TargetName == "DV_GREENOVA_OPSBACKEND_OAUTH_CLIENT_ID");
-        Assert.Contains(valid.Value.Variables, v => v.TargetName == "DV_GREENOVA_OPSBACKEND_OAUTH_CLIENT_SECRET" && v.IsSensitive);
-        Assert.Contains(valid.Value.Variables, v => v.TargetName == "DV_GREENOVA_OPSBACKEND_LOCAL_SECRETS");
+        Assert.Contains(valid.Value.Variables, v => v.TargetName == "DV_ACME_ORDERSAPI_OAUTH_CLIENT_ID");
+        Assert.Contains(valid.Value.Variables, v => v.TargetName == "DV_ACME_ORDERSAPI_OAUTH_CLIENT_SECRET" && v.IsSensitive);
+        Assert.Contains(valid.Value.Variables, v => v.TargetName == "DV_ACME_ORDERSAPI_LOCAL_SECRETS");
 
-        var invalid = EnvVariableMapper.Map("GreeNova.OpsBackend", null, new Dictionary<string, string>
+        var invalid = EnvVariableMapper.Map("Acme.OrdersApi", null, new Dictionary<string, string>
         {
             ["ENDPOINT_URL"] = "https://vault.local"
         }, allowUnknown: false);

@@ -6,7 +6,7 @@ namespace DotVault.Server.Tests.Common;
 public sealed class InputNormalizerTests
 {
     [Theory]
-    [InlineData("GreeNova.OpsBackend", "GreeNova.OpsBackend", "GREENOVA.OPSBACKEND")]
+    [InlineData("Acme.OrdersApi", "Acme.OrdersApi", "ACME.ORDERSAPI")]
     [InlineData("  my_app-01  ", "my_app-01", "MY_APP-01")]
     public void NormalizeContextName_ValidInput_PreservesDisplayAndUppercasesNormalized(
         string input,

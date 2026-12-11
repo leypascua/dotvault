@@ -93,7 +93,7 @@ public sealed class DotVaultCliServerE2ETests : IAsyncLifetime
 
         // 2. Context isolation across staging (default) vs prod (--profile & DOTVAULT_CLI_PROFILE)
         var initStagingCtx = await RunCliAsync(cliConfigDir, httpClient, envVars, recordedHostEnv,
-            "context", "init", "GreeNova.OpsBackend", "--description", "Ops backend on staging");
+            "context", "init", "Acme.OrdersApi", "--description", "Orders API on staging");
         Assert.Equal(0, initStagingCtx.ExitCode);
         Assert.Contains("staging", initStagingCtx.StdOut, StringComparison.Ordinal);
 
@@ -105,7 +105,7 @@ public sealed class DotVaultCliServerE2ETests : IAsyncLifetime
         // Listing on staging must not include ProdOnly.Service
         var stagingContexts = await RunCliAsync(cliConfigDir, httpClient, envVars, recordedHostEnv, "context", "list", "--json");
         Assert.Equal(0, stagingContexts.ExitCode);
-        Assert.Contains("GreeNova.OpsBackend", stagingContexts.StdOut, StringComparison.Ordinal);
+        Assert.Contains("Acme.OrdersApi", stagingContexts.StdOut, StringComparison.Ordinal);
         Assert.DoesNotContain("ProdOnly.Service", stagingContexts.StdOut, StringComparison.Ordinal);
 
         // Switching terminal via DOTVAULT_CLI_PROFILE targets prod without changing saved default
@@ -113,23 +113,23 @@ public sealed class DotVaultCliServerE2ETests : IAsyncLifetime
         var prodContexts = await RunCliAsync(cliConfigDir, httpClient, envVars, recordedHostEnv, "context", "list", "--json");
         Assert.Equal(0, prodContexts.ExitCode);
         Assert.Contains("ProdOnly.Service", prodContexts.StdOut, StringComparison.Ordinal);
-        Assert.DoesNotContain("GreeNova.OpsBackend", prodContexts.StdOut, StringComparison.Ordinal);
+        Assert.DoesNotContain("Acme.OrdersApi", prodContexts.StdOut, StringComparison.Ordinal);
         envVars.Remove(ConnectionConfigResolver.ProfileEnvVar);
 
         // 3. Manage runtime clients on staging
         var addClient = await RunCliAsync(cliConfigDir, httpClient, envVars, recordedHostEnv,
-            "clients", "add", "--context", "GreeNova.OpsBackend", "--client", "ops-app", "--ip", "10.0.0.5,192.168.1.0/24");
+            "clients", "add", "--context", "Acme.OrdersApi", "--client", "orders-app", "--ip", "10.0.0.5,192.168.1.0/24");
         Assert.Equal(0, addClient.ExitCode);
-        Assert.Contains("Registered client 'ops-app'", addClient.StdOut, StringComparison.Ordinal);
+        Assert.Contains("Registered client 'orders-app'", addClient.StdOut, StringComparison.Ordinal);
 
         var upsertClient = await RunCliAsync(cliConfigDir, httpClient, envVars, recordedHostEnv,
-            "clients", "add", "--context", "GreeNova.OpsBackend", "--client", "ops-app", "--ip", "10.10.0.0/16");
+            "clients", "add", "--context", "Acme.OrdersApi", "--client", "orders-app", "--ip", "10.10.0.0/16");
         Assert.Equal(0, upsertClient.ExitCode);
-        Assert.Contains("Updated client 'ops-app'", upsertClient.StdOut, StringComparison.Ordinal);
+        Assert.Contains("Updated client 'orders-app'", upsertClient.StdOut, StringComparison.Ordinal);
 
-        var showCtx = await RunCliAsync(cliConfigDir, httpClient, envVars, recordedHostEnv, "context", "show", "GreeNova.OpsBackend");
+        var showCtx = await RunCliAsync(cliConfigDir, httpClient, envVars, recordedHostEnv, "context", "show", "Acme.OrdersApi");
         Assert.Equal(0, showCtx.ExitCode);
-        Assert.Contains("ops-app", showCtx.StdOut, StringComparison.Ordinal);
+        Assert.Contains("orders-app", showCtx.StdOut, StringComparison.Ordinal);
         Assert.Contains("10.10.0.0/16", showCtx.StdOut, StringComparison.Ordinal);
 
         // 4. Push secrets.json (dry-run + live push) and verify no plaintext leakage in CLI output
@@ -137,13 +137,13 @@ public sealed class DotVaultCliServerE2ETests : IAsyncLifetime
         var secretsJsonFile = Path.Combine(_tempDir, "secrets.json");
         File.WriteAllText(secretsJsonFile, $$"""
             {
-              "context": "GreeNova.OpsBackend",
+              "context": "Acme.OrdersApi",
               "secrets": {
                 "/": {
                   "API_URL": "https://ops.staging.internal"
                 },
                 "/ConnectionStrings": {
-                  "OpsBackendDatabase": "{{secretConnStr}}"
+                  "OrdersDatabase": "{{secretConnStr}}"
                 }
               }
             }
@@ -152,7 +152,7 @@ public sealed class DotVaultCliServerE2ETests : IAsyncLifetime
         var dryRunPush = await RunCliAsync(cliConfigDir, httpClient, envVars, recordedHostEnv,
             "secrets", "push", secretsJsonFile, "--env", "Staging", "--dry-run");
         Assert.Equal(0, dryRunPush.ExitCode);
-        Assert.Contains("OpsBackendDatabase", dryRunPush.StdOut, StringComparison.Ordinal);
+        Assert.Contains("OrdersDatabase", dryRunPush.StdOut, StringComparison.Ordinal);
         Assert.DoesNotContain(secretConnStr, dryRunPush.StdOut, StringComparison.Ordinal);
 
         var realPush = await RunCliAsync(cliConfigDir, httpClient, envVars, recordedHostEnv,
@@ -172,7 +172,7 @@ public sealed class DotVaultCliServerE2ETests : IAsyncLifetime
         using (var verifyClient = _stagingServer.CreateAuthenticatedAdminClient())
         {
             var resp = await verifyClient.GetFromJsonAsync<SecretValueResponse>(
-                "/DotVault/api/v1/contexts/GreeNova.OpsBackend/environments/Staging/secrets?path=%2FConnectionStrings&key=OpsBackendDatabase");
+                "/DotVault/api/v1/contexts/Acme.OrdersApi/environments/Staging/secrets?path=%2FConnectionStrings&key=OrdersDatabase");
             Assert.NotNull(resp);
             Assert.Equal(secretConnStr, resp!.Value);
             Assert.Equal(1, resp.Version);
@@ -180,34 +180,34 @@ public sealed class DotVaultCliServerE2ETests : IAsyncLifetime
 
         // 5. Remove client and test context delete safety guard
         var removeClient = await RunCliAsync(cliConfigDir, httpClient, envVars, recordedHostEnv,
-            "clients", "remove", "--context", "GreeNova.OpsBackend", "--client", "ops-app");
+            "clients", "remove", "--context", "Acme.OrdersApi", "--client", "orders-app");
         Assert.Equal(0, removeClient.ExitCode);
 
         var deleteWithoutForce = await RunCliAsync(cliConfigDir, httpClient, envVars, recordedHostEnv,
-            "context", "delete", "GreeNova.OpsBackend");
+            "context", "delete", "Acme.OrdersApi");
         Assert.Equal(1, deleteWithoutForce.ExitCode);
         Assert.Contains("ConfirmationRequired", deleteWithoutForce.StdErr, StringComparison.Ordinal);
 
         var deleteWithForce = await RunCliAsync(cliConfigDir, httpClient, envVars, recordedHostEnv,
-            "context", "delete", "GreeNova.OpsBackend", "--force");
+            "context", "delete", "Acme.OrdersApi", "--force");
         Assert.Equal(0, deleteWithForce.ExitCode);
 
         // 6. Provision DV_* host environment variables via `env apply`
-        var envFile = Path.Combine(_tempDir, "ops-staging.env");
+        var envFile = Path.Combine(_tempDir, "orders-staging.env");
         File.WriteAllText(envFile, """
             ENDPOINT_URL=https://staging.vault.test/DotVault
-            OAUTH_CLIENT_ID=ops-app
+            OAUTH_CLIENT_ID=orders-app
             OAUTH_CLIENT_SECRET=my-runtime-client-secret-777
             """);
 
         var envApply = await RunCliAsync(cliConfigDir, httpClient, envVars, recordedHostEnv,
-            "env", "apply", "--context", "GreeNova.OpsBackend", "--env", "Staging",
+            "env", "apply", "--context", "Acme.OrdersApi", "--env", "Staging",
             "--source", envFile, "--scope", "User", "--delete-source");
         Assert.Equal(0, envApply.ExitCode);
         Assert.False(File.Exists(envFile));
         Assert.DoesNotContain("my-runtime-client-secret-777", envApply.StdOut, StringComparison.Ordinal);
         Assert.Contains(recordedHostEnv, e =>
-            e.Name == "DV_GREENOVA_OPSBACKEND_STAGING_OAUTH_CLIENT_SECRET" &&
+            e.Name == "DV_ACME_ORDERSAPI_STAGING_OAUTH_CLIENT_SECRET" &&
             e.Value == "my-runtime-client-secret-777" &&
             e.Target == EnvironmentVariableTarget.User);
 

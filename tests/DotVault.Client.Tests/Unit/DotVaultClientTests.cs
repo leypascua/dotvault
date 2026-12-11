@@ -102,7 +102,7 @@ public sealed class DotVaultClientTests : IDisposable
         var file = Path.Combine(_tempDir, "local-secrets.json");
         File.WriteAllText(file, """
             {
-              "context": "GreeNova.OpsBackend",
+              "context": "Acme.OrdersApi",
               "secrets": {
                 "/": { "API_URL": "https://localhost:5001" },
                 "/ConnectionStrings": { "MainDb": "Server=(local);" }
@@ -112,12 +112,12 @@ public sealed class DotVaultClientTests : IDisposable
 
         var devVars = new Dictionary<string, string?>(StringComparer.Ordinal)
         {
-            ["DV_GREENOVA_OPSBACKEND_DEVELOPMENT_LOCAL_SECRETS"] = file
+            ["DV_ACME_ORDERSAPI_DEVELOPMENT_LOCAL_SECRETS"] = file
         };
         using var forbiddenHandler = new StubHttpMessageHandler((_, _) => throw new InvalidOperationException("Must not call remote server in Development local mode"));
 
         var devSettings = new DotVaultClientSettingsBuilder()
-            .FromEnvironment("GreeNova.OpsBackend", "Development")
+            .FromEnvironment("Acme.OrdersApi", "Development")
             .WithEnvironmentReader(k => devVars.TryGetValue(k, out var v) ? v : null)
             .WithHttpMessageHandler(forbiddenHandler)
             .Build();
@@ -145,18 +145,18 @@ public sealed class DotVaultClientTests : IDisposable
         var prodCalls = 0;
         var prodVars = new Dictionary<string, string?>(StringComparer.Ordinal)
         {
-            ["DV_GREENOVA_OPSBACKEND_PRODUCTION_LOCAL_SECRETS"] = file,
+            ["DV_ACME_ORDERSAPI_PRODUCTION_LOCAL_SECRETS"] = file,
             ["DV_PRODUCTION_ENDPOINT_URL"] = "https://prod.vault.test"
         };
         using var prodHandler = new StubHttpMessageHandler((_, _) =>
         {
             prodCalls++;
             return Task.FromResult(StubHttpMessageHandler.JsonResponse(HttpStatusCode.OK,
-                """{"context":"GreeNova.OpsBackend","environment":"Production","path":"/","key":"API_URL","value":"https://prod.api","version":3,"updatedAtUtc":"2026-12-08T00:00:00Z"}"""));
+                """{"context":"Acme.OrdersApi","environment":"Production","path":"/","key":"API_URL","value":"https://prod.api","version":3,"updatedAtUtc":"2026-12-08T00:00:00Z"}"""));
         });
 
         var prodSettings = new DotVaultClientSettingsBuilder()
-            .FromEnvironment("GreeNova.OpsBackend", "Production")
+            .FromEnvironment("Acme.OrdersApi", "Production")
             .WithEnvironmentReader(k => prodVars.TryGetValue(k, out var v) ? v : null)
             .WithAccessToken("prod-jwt")
             .WithHttpMessageHandler(prodHandler)

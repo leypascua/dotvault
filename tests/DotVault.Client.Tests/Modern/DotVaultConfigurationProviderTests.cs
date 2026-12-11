@@ -19,7 +19,7 @@ public sealed class DotVaultConfigurationProviderTests : IDisposable
     [Theory]
     [InlineData("/", "API_URL", "API_URL")]
     [InlineData("/", "Smtp__Host", "Smtp:Host")]
-    [InlineData("/ConnectionStrings", "OpsBackendDatabase", "ConnectionStrings:OpsBackendDatabase")]
+    [InlineData("/ConnectionStrings", "OrdersDatabase", "ConnectionStrings:OrdersDatabase")]
     [InlineData("/Logging/LogLevel", "Default", "Logging:LogLevel:Default")]
     public void MapConfigurationKey_MapsPathsAndDoubleUnderscores(string path, string key, string expected) =>
         Assert.Equal(expected, DotVaultConfigurationProvider.MapConfigurationKey(path, key));
