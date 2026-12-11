@@ -1,4 +1,3 @@
-using DotVault.Server.Configuration;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Design;
 
@@ -11,9 +10,8 @@ public sealed class SqlServerDotVaultDbContextFactory : IDesignTimeDbContextFact
 {
     public SqlServerDotVaultDbContext CreateDbContext(string[] args)
     {
-        var connectionString = Environment.GetEnvironmentVariable(ServerEnvVars.DbConnectionString)
-            ?? "Server=(localdb)\\mssqllocaldb;Database=DotVaultDesign;Trusted_Connection=True;";
-
+        const string defaultConnectionString = "Server=(localdb)\\mssqllocaldb;Database=DotVaultDesign;Trusted_Connection=True;";
+        var connectionString = DesignTimeConnectionStringResolver.Resolve<SqlServerDotVaultDbContext>(args, defaultConnectionString);
         var options = new DbContextOptionsBuilder<SqlServerDotVaultDbContext>()
             .UseSqlServer(connectionString)
             .Options;

@@ -325,7 +325,7 @@ Complete reference for DotVault's `DOTVAULT_SERVER_*` (server), `DOTVAULT_CLI_*`
 | Variable | Config Path | Default | Description |
 |---|---|---|---|
 | `DOTVAULT_SERVER_DB_PROVIDER` | `DotVault:Server:Database:Provider` | `Sqlite` | Database provider: `Sqlite` or `SqlServer`. Also read by `DotVault.Server database migrate` (fallback to `--provider` / `--config`) and `install`. |
-| `DOTVAULT_SERVER_DB_CONNECTION_STRING` | `ConnectionStrings:DotVault.Server.Data.Persistence.DotVaultDbContext` | *(required in Normal Mode)* | Runtime database connection string. Also read by EF Core design-time factories and as a fallback inside `database migrate --config` files. |
+| `DOTVAULT_SERVER_DB_CONNECTION_STRING` | `ConnectionStrings:DotVault.Server.Data.Persistence.DotVaultDbContext` | *(required in Normal Mode)* | Database connection string fallback used when `IConfiguration` (`ConnectionStrings:<ProviderContext>` / `ConnectionStrings:DotVault.Server.Data.Persistence.DotVaultDbContext`) is empty in both runtime DI and EF Core design-time factories, and as a fallback inside `database migrate --config` files. |
 | `DOTVAULT_SERVER_CACHE_SECRET_TTL_MINUTES` | `DotVault:Server:Cache:SecretTtlMinutes` | `15` | In-memory decrypted secret TTL in minutes (`1`–`1440`; dynamically clamped to active KEK expiration). |
 
 #### Key Management (KMS)

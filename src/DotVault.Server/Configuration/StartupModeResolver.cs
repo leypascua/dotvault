@@ -10,7 +10,7 @@ public static class StartupModeResolver
 {
     public const string InitializedEnvVarName = ServerEnvVars.Initialized;
 
-    private const string DbConnectionKey = $"ConnectionStrings:{DotVaultServerOptionsValidator.DbConnectionStringName}";
+    private const string DbProviderKey = $"{DotVaultServerOptions.SectionName}:Database:Provider";
     private const string AuthModeKey = $"{DotVaultServerOptions.SectionName}:Auth:Mode";
     private const string OAuthMetadataKey = $"{DotVaultServerOptions.SectionName}:Auth:OAuth:MetadataAddress";
     private const string OAuthIssuerKey = $"{DotVaultServerOptions.SectionName}:Auth:OAuth:Issuer";
@@ -47,7 +47,7 @@ public static class StartupModeResolver
         IReadOnlyDictionary<string, string> mergedEnv)
     {
         var snapshot = BuildSnapshot(configDirectory, fallbackDirectory, environmentName, processEnv);
-        if (!IsKeyResolved(snapshot[DbConnectionKey], mergedEnv))
+        if (!IsDatabaseConnectionResolved(snapshot, mergedEnv))
             return false;
 
         var mode = ExpandOrDefault(snapshot[AuthModeKey], mergedEnv, AuthOptions.ModeOAuth);
@@ -56,6 +56,19 @@ public static class StartupModeResolver
 
         return IsKeyResolved(snapshot[OAuthMetadataKey], mergedEnv)
             && IsKeyResolved(snapshot[OAuthIssuerKey], mergedEnv);
+    }
+
+    private static bool IsDatabaseConnectionResolved(IConfigurationRoot snapshot, IReadOnlyDictionary<string, string> mergedEnv)
+    {
+        var provider = ExpandOrDefault(snapshot[DbProviderKey], mergedEnv, "Sqlite");
+        foreach (var name in DatabaseConnectionStringResolver.GetConnectionStringNames(provider))
+        {
+            if (IsKeyResolved(snapshot.GetConnectionString(name), mergedEnv))
+                return true;
+        }
+
+        return mergedEnv.TryGetValue(ServerEnvVars.DbConnectionString, out var envConn)
+            && !string.IsNullOrWhiteSpace(envConn);
     }
 
     private static string ExpandOrDefault(string? rawValue, IReadOnlyDictionary<string, string> mergedEnv, string fallback)

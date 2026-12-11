@@ -80,6 +80,31 @@ public sealed class StartupModeResolverTests : IDisposable
     }
 
     [Fact]
+    public void DetermineMode_ReturnsNormalWhenConnectionStringEmptyInAppSettingsButEnvFallbackSet()
+    {
+        File.WriteAllText(Path.Combine(_fallbackDir, "appsettings.json"), """
+            {
+              "ConnectionStrings": {
+                "DotVault.Server.Data.Persistence.DotVaultDbContext": ""
+              },
+              "DotVault": {
+                "Server": {
+                  "Auth": { "Mode": "Bearer" }
+                }
+              }
+            }
+            """);
+
+        var env = new Dictionary<string, string>
+        {
+            [ServerEnvVars.DbConnectionString] = "Data Source=env-fallback.db"
+        };
+
+        var mode = StartupModeResolver.DetermineMode(_tempDir, "Production", env, _fallbackDir);
+        Assert.Equal(DotVaultStartupMode.Normal, mode);
+    }
+
+    [Fact]
     public void ServerEnvVars_AllConstantsUseDotVaultServerPrefix()
     {
         var constants = typeof(ServerEnvVars)

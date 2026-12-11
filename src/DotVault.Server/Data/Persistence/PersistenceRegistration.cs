@@ -10,31 +10,33 @@ public static class PersistenceRegistration
         IConfiguration configuration)
     {
         var provider = configuration[$"{DotVaultServerOptions.SectionName}:Database:Provider"] ?? "Sqlite";
-        var connectionString = configuration.GetConnectionString(DotVaultServerOptionsValidator.DbConnectionStringName)
-            ?? throw new InvalidOperationException(
-                $"ConnectionStrings:{DotVaultServerOptionsValidator.DbConnectionStringName} is required.");
-
         if (string.Equals(provider, "Sqlite", StringComparison.OrdinalIgnoreCase))
-            return RegisterSqlite(services, connectionString)
+            return RegisterSqlite(services, configuration)
                 .AddHostedService<DatabaseSchemaVerificationHostedService>();
 
         if (string.Equals(provider, "SqlServer", StringComparison.OrdinalIgnoreCase))
-            return RegisterSqlServer(services, connectionString)
+            return RegisterSqlServer(services, configuration)
                 .AddHostedService<DatabaseSchemaVerificationHostedService>();
 
         throw new InvalidOperationException($"Unsupported database provider '{provider}'. Use 'Sqlite' or 'SqlServer'.");
     }
 
-    private static IServiceCollection RegisterSqlite(IServiceCollection services, string connectionString)
+    private static IServiceCollection RegisterSqlite(IServiceCollection services, IConfiguration configuration)
     {
-        services.AddDbContext<SqliteDotVaultDbContext>(options => options.UseSqlite(connectionString));
+        _ = DatabaseConnectionStringResolver.ResolveRequiredForContext(configuration, typeof(SqliteDotVaultDbContext));
+        services.AddDbContext<SqliteDotVaultDbContext>((sp, options) =>
+            options.UseSqlite(DatabaseConnectionStringResolver.ResolveRequiredForContext(
+                sp.GetRequiredService<IConfiguration>(), typeof(SqliteDotVaultDbContext))));
         services.AddScoped<DotVaultDbContext>(sp => sp.GetRequiredService<SqliteDotVaultDbContext>());
         return services;
     }
 
-    private static IServiceCollection RegisterSqlServer(IServiceCollection services, string connectionString)
+    private static IServiceCollection RegisterSqlServer(IServiceCollection services, IConfiguration configuration)
     {
-        services.AddDbContext<SqlServerDotVaultDbContext>(options => options.UseSqlServer(connectionString));
+        _ = DatabaseConnectionStringResolver.ResolveRequiredForContext(configuration, typeof(SqlServerDotVaultDbContext));
+        services.AddDbContext<SqlServerDotVaultDbContext>((sp, options) =>
+            options.UseSqlServer(DatabaseConnectionStringResolver.ResolveRequiredForContext(
+                sp.GetRequiredService<IConfiguration>(), typeof(SqlServerDotVaultDbContext))));
         services.AddScoped<DotVaultDbContext>(sp => sp.GetRequiredService<SqlServerDotVaultDbContext>());
         return services;
     }

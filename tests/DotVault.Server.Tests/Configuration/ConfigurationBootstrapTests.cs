@@ -121,7 +121,7 @@ public sealed class ConfigurationBootstrapTests
     public void OptionsValidator_RejectsInvalidProviderAndMissingRequiredFields()
     {
         var config = new ConfigurationBuilder().Build();
-        var validator = new DotVaultServerOptionsValidator(config);
+        var validator = new DotVaultServerOptionsValidator(config, _ => null);
         var options = new DotVaultServerOptions
         {
             Database = new DatabaseOptions { Provider = "Postgres" },
@@ -137,6 +137,31 @@ public sealed class ConfigurationBootstrapTests
         Assert.Contains(result.Failures!, f => f.Contains("SecretTtlMinutes"));
         Assert.Contains(result.Failures!, f => f.Contains("MetadataAddress"));
         Assert.Contains(result.Failures!, f => f.Contains("KekLifetimeDays"));
+    }
+
+    [Fact]
+    public void OptionsValidator_FallsBackToEnvironmentVariableWhenConfigurationConnectionStringIsEmpty()
+    {
+        var config = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                [$"ConnectionStrings:{DotVaultServerOptionsValidator.DbConnectionStringName}"] = "   "
+            })
+            .Build();
+        var validator = new DotVaultServerOptionsValidator(
+            config,
+            key => key == ServerEnvVars.DbConnectionString ? "Data Source=env-fallback.db" : null);
+        var options = new DotVaultServerOptions
+        {
+            Database = new DatabaseOptions { Provider = "Sqlite" },
+            Cache = new CacheOptions { SecretTtlMinutes = 15 },
+            Auth = new AuthOptions { Mode = AuthOptions.ModeBearer },
+            KeyManagement = new KeyManagementOptions()
+        };
+
+        var result = validator.Validate(null, options);
+
+        Assert.True(result.Succeeded);
     }
 
     private static string CreateTempDirectory()

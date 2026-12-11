@@ -87,9 +87,24 @@ public sealed class KeyManagementOptions
     public Dictionary<string, string?> Options { get; set; } = new(StringComparer.OrdinalIgnoreCase);
 }
 
-public sealed class DotVaultServerOptionsValidator(IConfiguration configuration) : IValidateOptions<DotVaultServerOptions>
+public sealed class DotVaultServerOptionsValidator : IValidateOptions<DotVaultServerOptions>
 {
     public const string DbConnectionStringName = "DotVault.Server.Data.Persistence.DotVaultDbContext";
+
+    private readonly IConfiguration _configuration;
+    private readonly Func<string, string?>? _getEnvironmentVariable;
+
+    [ActivatorUtilitiesConstructor]
+    public DotVaultServerOptionsValidator(IConfiguration configuration)
+        : this(configuration, null)
+    {
+    }
+
+    public DotVaultServerOptionsValidator(IConfiguration configuration, Func<string, string?>? getEnvironmentVariable)
+    {
+        _configuration = configuration;
+        _getEnvironmentVariable = getEnvironmentVariable;
+    }
 
     public ValidateOptionsResult Validate(string? name, DotVaultServerOptions options)
     {
@@ -116,7 +131,7 @@ public sealed class DotVaultServerOptionsValidator(IConfiguration configuration)
             !string.Equals(database.Provider, "SqlServer", StringComparison.OrdinalIgnoreCase))
             failures.Add("DotVault:Server:Database:Provider must be 'Sqlite' or 'SqlServer'.");
 
-        if (string.IsNullOrWhiteSpace(configuration.GetConnectionString(DbConnectionStringName)))
+        if (string.IsNullOrWhiteSpace(DatabaseConnectionStringResolver.Resolve(_configuration, database.Provider, _getEnvironmentVariable)))
             failures.Add($"ConnectionStrings:{DbConnectionStringName} is required.");
     }
 
